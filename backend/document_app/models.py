@@ -1,7 +1,7 @@
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
-                                  
+
 User = settings.AUTH_USER_MODEL
 
 
@@ -14,26 +14,35 @@ class Document(models.Model):
         ("notion", "Notion Page"),
     ]
 
-    user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="documents"
-    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
     title = models.CharField(max_length=255)
     file = models.FileField(
         upload_to="documents/%Y/%m/%d/",
         blank=True,
         null=True,
-        help_text="Local file (pdf/txt/docx). Leave empty for remote sync."
+        help_text="Local file (pdf/txt/docx). Leave empty for remote sync.",
     )
     file_type = models.CharField(max_length=10, choices=FILE_TYPE_CHOICES)
     remote_id = models.CharField(
         max_length=255,
         blank=True,
         null=True,
-        help_text="Google Drive file ID or Notion page ID"
+        help_text="Google Drive file ID or Notion page ID",
     )
     remote_url = models.URLField(blank=True, null=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
+
+    revision = models.PositiveIntegerField(default=1)
+    content_hash = models.CharField(max_length=64, blank=True)
+    ingestion_status = models.CharField(
+        max_length=16,
+        default="processing",
+        choices=[(s, s) for s in ("legacy", "processing", "ready", "failed")],
+    )
+    active_revision = models.PositiveIntegerField(null=True, blank=True)
+    chunk_count = models.PositiveIntegerField(null=True, blank=True)
+    failure_reason = models.CharField(max_length=96, blank=True)
 
     class Meta:
         db_table = "documents"
@@ -41,3 +50,22 @@ class Document(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.get_file_type_display()})"
+
+
+class RevisionWork(models.Model):
+    # Deliberately independent of both parent rows for post-delete cleanup.
+    owner_id = models.BigIntegerField()
+    document_id = models.BigIntegerField()
+    revision = models.PositiveIntegerField()
+    filename = models.CharField(max_length=255, blank=True)
+    file_type = models.CharField(max_length=10)
+    # Durable input until the file and vectors have been published.
+    payload = models.BinaryField(null=True)
+    cleanup = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["document_id", "revision"], name="one_work_per_doc_revision"
+            )
+        ]

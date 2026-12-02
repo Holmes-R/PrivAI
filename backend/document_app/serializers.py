@@ -1,84 +1,57 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import Http404
 from rest_framework import serializers
+
+from .lifecycle import submit
 from .models import Document
-from .vector_store import get_user_collection
-
-
-IMAGE_SIGNATURES = {
-    b"\x89PNG": "PNG image",
-    b"\xff\xd8\xff": "JPEG image",
-    b"GIF": "GIF image",
-    b"BM": "BMP image",
-    b"RIFF": "WebP/RIFF image",
-}
-
-
-def _check_file_signature(file_obj, expected_type: str) -> tuple:
-    """Verify the uploaded file's magic bytes match the declared type and reject images."""
-    magic = file_obj.read(8)
-    file_obj.seek(0)
-
-    for sig, label in IMAGE_SIGNATURES.items():
-        if magic.startswith(sig):
-            return False, f"{label} detected — only PDF, DOCX, and TXT files are supported."
-
-    if expected_type == "pdf":
-        if magic[:5] != b"%PDF-":
-            return False, "File does not have a PDF signature (must start with %PDF-)."
-    elif expected_type == "docx":
-        if magic[:2] != b"PK":
-            return False, "File is not a valid DOCX (must be a ZIP archive starting with PK)."
-    elif expected_type == "txt":
-        if b"\x00" in magic:
-            return False, "File contains null bytes — not a valid text file."
-
-    return True, ""
 
 
 class DocumentSerializer(serializers.ModelSerializer):
-    chunk_count = serializers.SerializerMethodField()
-
-    file_type = serializers.ChoiceField(
-        choices=[
-            ("pdf", "PDF"),
-            ("txt", "Text"),
-            ("docx", "Word"),
-        ]
-    )
+    file_type = serializers.ChoiceField(choices=["pdf", "txt", "docx"])
+    file = serializers.FileField(required=False)
 
     class Meta:
         model = Document
         fields = [
-            "id", "title", "file_type", "file",
-            "remote_id", "remote_url", "created_at", "updated_at",
+            "id",
+            "title",
+            "file_type",
+            "file",
+            "remote_id",
+            "remote_url",
+            "created_at",
+            "updated_at",
+            "revision",
+            "active_revision",
+            "content_hash",
+            "ingestion_status",
+            "failure_reason",
             "chunk_count",
         ]
         read_only_fields = [
-            "id", "remote_id", "remote_url", "created_at", "updated_at", "chunk_count",
+            f for f in fields if f not in ("title", "file_type", "file")
         ]
 
-    def get_chunk_count(self, obj):
-        try:
-            collection = get_user_collection(obj.user_id)
-            ids = collection.get(where={"document_id": obj.id}).get("ids", [])
-            return len(ids)
-        except Exception:
-            return 0
-
     def validate(self, attrs):
-        file_type = attrs.get("file_type")
-        file_obj = attrs.get("file")
-        if file_type and not file_obj:
+        if "file" not in attrs and (self.instance is None or "file_type" in attrs):
             raise serializers.ValidationError(
-                "A file is required for local upload (pdf/txt/docx)."
+                {"file": "A file is required for this upload."}
             )
-        if file_type and file_obj:
-            valid, err_msg = _check_file_signature(file_obj, file_type)
-            if not valid:
-                raise serializers.ValidationError(
-                    {"file": f"Type mismatch: selected '{file_type}' but {err_msg}"}
-                )
         return attrs
 
+    def update(self, instance, validated_data):
+        try:
+            doc = submit(
+                self.context["request"].user,
+                validated_data,
+                instance.pk if instance else None,
+            )
+            doc.refresh_from_db()
+            return doc
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"file": exc.messages}) from exc
+        except Document.DoesNotExist as exc:
+            raise Http404 from exc
+
     def create(self, validated_data):
-        validated_data["user"] = self.context["request"].user
-        return super().create(validated_data)
+        return self.update(None, validated_data)

@@ -17,11 +17,11 @@ class GenerationAPITests(DocumentAPIFixture):
     def setUp(self):
         super().setUp()
         self.collection = self.enterContext(
-            patch("document_app.rag.get_user_collection")
+            patch("document_app.retrieval.get_user_collection")
         ).return_value
         self.collection.query.return_value = {
             "documents": [["Amber sample."]],
-            "metadatas": [[{"title": self.title, "document_id": self.alice_doc.pk}]],
+            "metadatas": [[{"title": self.title, "doc_id": self.alice_doc.pk, "revision": 1}]],
             "distances": [[0.0]],
         }
         self.cloud = self.enterContext(patch.object(generation, "cloud_generate"))

@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
-from rest_framework.test import APITestCase
+from rest_framework.test import APITransactionTestCase
 
 from . import vector_store
 from .models import Document
@@ -18,7 +18,7 @@ class FakeEmbeddingModel:
         return np.tile([1.0, 0.0], (len(texts), 1))
 
 
-class DocumentAPIFixture(APITestCase):
+class DocumentAPIFixture(APITransactionTestCase):
     title = "Sample inventory"
 
     def setUp(self):

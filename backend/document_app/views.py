@@ -1,4 +1,3 @@
-import os
 from time import monotonic
 from django.db import transaction
 from functools import partial
@@ -6,7 +5,6 @@ from django.conf import settings
 from rest_framework import serializers
 from feedback_app.models import ChatHistory
 from . import generation, rag
-import logging
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions
@@ -16,10 +14,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from .models import Document
 from .serializers import DocumentSerializer
-from .vector_store import get_embedding_model, get_user_collection
+from .retrieval import active_documents, retrieve, still_active
 from .utils import extract_text_from_file
-
-logger = logging.getLogger(__name__)
 
 
 class DocumentListCreateView(generics.ListCreateAPIView):
@@ -41,21 +37,6 @@ class DocumentDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return Document.objects.filter(user=self.request.user)
 
-    def perform_destroy(self, instance):
-        user_id = instance.user.id
-        doc_id = instance.id
-        try:
-            collection = get_user_collection(user_id)
-            all_ids = collection.get(where={"document_id": doc_id})["ids"]
-            if all_ids:
-                collection.delete(ids=all_ids)
-                logger.info(f"Deleted {len(all_ids)} chunks for doc {doc_id}")
-        except Exception as e:
-            logger.warning(f"Vector cleanup failed for doc {doc_id}: {e}")
-        if instance.file and os.path.isfile(instance.file.path):
-            os.remove(instance.file.path)
-        instance.delete()
-
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
@@ -64,30 +45,8 @@ def search_documents(request):
     if not query:
         return Response({"error": "query required"}, status=400)
 
-    model = get_embedding_model()
-    query_emb = model.encode([query]).tolist()
-
-    collection = get_user_collection(request.user.id)
-    results = collection.query(
-        query_embeddings=query_emb,
-        n_results=5,
-        include=["documents", "metadatas", "distances"]
-    )
-
-    hits = []
-    for doc, meta, dist in zip(
-        results["documents"][0], results["metadatas"][0], results["distances"][0]
-    ):
-        hits.append(
-            {
-                "text": doc,
-                "title": meta["title"],
-                "document_id": meta["document_id"],
-                "score": round(1 - dist, 4),
-            }
-        )
-
-    return Response({"results": hits})
+    hits = retrieve(request.user.pk, query, 5, active_documents(request.user.pk))
+    return Response({"results": still_active(hits, request.user.pk)})
 
 
 class ModeSerializer(serializers.Serializer):
@@ -153,19 +112,39 @@ def ask_documents(request):
         )
     question = params["question"]
     owner_id = request.user.pk
+    active = active_documents(owner_id, doc_id)
     response = generation_response(
         params["mode"],
         lambda: rag.question_input(
-            owner_id, question, params["n_results"], doc_id, history
+            owner_id, question, params["n_results"], active, history
         ),
         "answer",
         deadline,
     )
+    if (
+        response.status_code == 200
+        and still_active(response.data["sources"], owner_id) != response.data["sources"]
+    ):
+        return Response(
+            {
+                "outcome": "no_evidence",
+                "detail": "The indexed documents changed. Ask again.",
+            },
+            status=409,
+        )
     if doc_id is not None and response.status_code == 200:
         with transaction.atomic():
             doc = get_object_or_404(
                 Document.objects.select_for_update(), pk=doc_id, user=request.user
             )
+            if doc.active_revision != active[doc.pk][0]:
+                return Response(
+                    {
+                        "outcome": "no_evidence",
+                        "detail": "The indexed document changed. Ask again.",
+                    },
+                    status=409,
+                )
             ChatHistory.objects.create(
                 user=request.user,
                 document=doc,
@@ -184,26 +163,35 @@ def preview_document(request, doc_id):
     except Document.DoesNotExist:
         return Response({"error": "not found"}, status=404)
 
+    if "revision" in request.query_params and request.query_params["revision"] != str(
+        doc.active_revision
+    ):
+        raise Http404
     if not doc.file:
         return Response({"error": "no file"}, status=400)
 
     try:
         text = extract_text_from_file(doc.file.path, doc.file_type)
-        collection = get_user_collection(request.user.id)
-        chunks_count = len(collection.get(where={"document_id": doc_id}).get("ids", []))
+        if not Document.objects.filter(
+            pk=doc.pk, user=request.user, active_revision=doc.active_revision
+        ).exists():
+            raise Http404
         return Response(
             {
                 "title": doc.title,
                 "file_type": doc.file_type,
                 "content": text[:5000],
                 "word_count": len(text.split()),
-                "chunk_count": chunks_count,
-                "indexed": chunks_count > 0,
+                "chunk_count": doc.chunk_count,
+                "indexed": bool(doc.chunk_count)
+                or (doc.active_revision == 0 and doc.chunk_count is None),
+                "ingestion_status": doc.ingestion_status,
+                "active_revision": doc.active_revision,
+                "revision": doc.revision,
             }
         )
-    except Exception as e:
-        logger.error(f"Preview failed: {e}")
-        return Response({"error": str(e)}, status=500)
+    except (OSError, ValueError):
+        return Response({"detail": "Document preview unavailable."}, status=503)
 
 
 def document_generation(request, action, doc_id=None):
@@ -251,4 +239,6 @@ def download_document(request, filename):
         stream = doc.file.open("rb")
     except FileNotFoundError as exc:
         raise Http404 from exc
-    return FileResponse(stream, as_attachment=True, content_type="application/octet-stream")
+    return FileResponse(
+        stream, as_attachment=True, content_type="application/octet-stream"
+    )

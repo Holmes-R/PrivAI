@@ -3,7 +3,7 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-5 mt-2">
     <h2 class="fw-bold mb-0 text-gradient"><i class="bi bi-files me-2"></i>My Documents</h2>
-    <button class="btn btn-primary rounded-pill px-4 shadow-sm" data-bs-toggle="modal" data-bs-target="#uploadModal">
+    <button class="btn btn-primary rounded-pill px-4 shadow-sm" id="newUploadBtn">
         <i class="bi bi-cloud-arrow-up me-2"></i>Upload New
     </button>
 </div>
@@ -60,7 +60,7 @@
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Upload Document</h5>
+                <h5 id="uploadHeading" class="modal-title">Upload Document</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
@@ -147,6 +147,7 @@
                         <div class="d-flex gap-2">
                             <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" data-preview title="Preview"><i class="bi bi-eye text-primary"></i></button>
                             <a data-ask class="btn btn-success flex-grow-1 rounded-pill shadow-sm" title="Ask Questions"><i class="bi bi-chat-right-text me-2"></i>Ask</a>
+                            <button class="btn btn-light rounded-pill" data-replace>Replace</button>
                             <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" data-delete title="Delete"><i class="bi bi-trash text-danger"></i></button>
                         </div>
                     </div>
@@ -171,11 +172,16 @@ async function loadDocuments() {
     container.replaceChildren(...docs.map(doc => {
         const card = document.getElementById('documentCard').content.cloneNode(true);
         const state = card.querySelector('[data-state]');
-        state.textContent = doc.chunk_count ? 'Ready' : 'Indexing';
-        state.classList.add(doc.chunk_count ? 'bg-success' : 'bg-warning');
+        state.textContent = {ready: 'Ready', legacy: 'Legacy index', processing: 'Processing', failed: 'Indexing failed'}[doc.ingestion_status];
+        if (doc.active_revision !== null && doc.active_revision !== doc.revision) {
+            state.textContent += ` · serving revision ${doc.active_revision}`;
+        }
+        state.title = doc.failure_reason;
+        state.classList.add(doc.ingestion_status === 'ready' ? 'bg-success' : 'bg-warning');
         const title = card.querySelector('.card-title');
         title.textContent = title.title = doc.title;
         card.querySelector('p').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
+        card.querySelector('[data-replace]').addEventListener('click', () => openUpload(doc));
         card.querySelector('[data-preview]').addEventListener('click', () => previewDoc(doc.id));
         card.querySelector('[data-ask]').href = `/documents/${encodeURIComponent(doc.id)}/ask/`;
         card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
@@ -268,7 +274,8 @@ async function previewDoc(docId) {
     document.getElementById('previewTitle').textContent = data.title;
     document.getElementById('previewMeta').textContent = [
         data.file_type.toUpperCase(), `${data.word_count} words`,
-        data.indexed ? `${data.chunk_count} chunks indexed` : 'Not indexed yet',
+        data.chunk_count === null ? 'Legacy index' : `${data.chunk_count} chunks indexed`,
+        data.ingestion_status,
     ].join(' · ');
     document.getElementById('previewContent').textContent = data.content;
     document.getElementById('previewSummary').classList.add('d-none');
@@ -372,6 +379,18 @@ document.getElementById('docFile').addEventListener('change', validateFileType);
 document.getElementById('summarizeBtn').addEventListener('click', summarizeDoc);
 document.getElementById('docType').addEventListener('change', validateFileType);
 
+let replacementId = null;
+function openUpload(doc = null) {
+    replacementId = doc?.id ?? null;
+    document.getElementById('uploadForm').reset();
+    document.getElementById('uploadHeading').textContent = doc ? 'Replace document' : 'Upload document';
+    document.getElementById('docTitle').value = doc?.title ?? '';
+    document.getElementById('docType').value = doc?.file_type ?? 'pdf';
+    validateFileType();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('uploadModal')).show();
+}
+document.getElementById('newUploadBtn').addEventListener('click', () => openUpload());
+
 document.getElementById('uploadForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const submitBtn = document.getElementById('uploadSubmitBtn');
@@ -382,13 +401,16 @@ document.getElementById('uploadForm').addEventListener('submit', async (e) => {
     formData.append('title', document.getElementById('docTitle').value);
     formData.append('file_type', document.getElementById('docType').value);
     formData.append('file', document.getElementById('docFile').files[0]);
-    const result = await api.request('/api/documents/', 'POST', formData);
+    const result = replacementId === null
+        ? await api.request('/api/documents/', 'POST', formData)
+        : await api.request(`/api/documents/${replacementId}/`, 'PATCH', formData);
     
     submitBtn.disabled = false;
     submitBtn.textContent = 'Upload';
     
     if (result) {
-        showAlert('Upload successful!', 'success');
+        if (result.ingestion_status === 'failed') showAlert(result.failure_reason, 'warning');
+        else showAlert('Document uploaded.', 'success');
         bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
         document.getElementById('uploadForm').reset();
         loadDocuments();

@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import render
+from django.shortcuts import render, get_object_or_404
+from document_app.models import Document
 
 
 def index(request):
@@ -27,4 +28,5 @@ def ask_page(request):
 
 @login_required(login_url="/login/")
 def document_ask_page(request, doc_id):
+    get_object_or_404(Document, pk=doc_id, user=request.user)
     return render(request, "document_ask.html", {"doc_id": doc_id, "cloud_enabled": settings.ALLOW_CLOUD_GENERATION})

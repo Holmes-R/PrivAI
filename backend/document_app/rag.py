@@ -4,37 +4,28 @@ import re
 
 from .generation import GenerationInput
 from .utils import extract_text_from_file
-from .vector_store import get_embedding_model, get_user_collection
+from django.db import connections
+from .retrieval import retrieve, still_active
 
 
-def question_input(user_id, question, n_results, document_id, history):
-    model = get_embedding_model()
-    results = get_user_collection(user_id).query(
-        query_embeddings=model.encode([question]).tolist(),
-        n_results=n_results,
-        where={"document_id": document_id} if document_id is not None else None,
-        include=["documents", "metadatas", "distances"],
-    )
+def question_input(user_id, question, n_results, active, history):
     sources = []
     excerpts = []
-    for text, meta, distance in zip(
-        results["documents"][0], results["metadatas"][0], results["distances"][0]
-    ):
+    hits = retrieve(user_id, question, n_results, active)
+    # This function runs in the generation pool, outside Django's request cleanup.
+    try:
+        hits = still_active(hits, user_id)
+    finally:
+        connections["default"].close()
+    for hit in hits:
+        text = hit["text"]
         if not text.strip() or sum(
             c.isprintable() or c.isspace() for c in text
         ) < 0.8 * len(text):
             continue
         text = text[:2000]
-        title = meta.get("title", "")
-        excerpts.append(f"[Source {len(excerpts) + 1} - {title}] {text}")
-        sources.append(
-            {
-                "text": text,
-                "title": title,
-                "document_id": meta.get("document_id"),
-                "score": round(1 - distance, 4),
-            }
-        )
+        excerpts.append(f"[Source {len(excerpts) + 1} - {hit['title']}] {text}")
+        sources.append({**hit, "text": text})
     evidence = "\n\n".join(excerpts)
     turns = [f"Question: {q[:2000]}\nAnswer: {a[:1500]}" for q, a in reversed(history)]
     conversation = "Prior conversation:\n" + "\n".join(turns) if turns else ""

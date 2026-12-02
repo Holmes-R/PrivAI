@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.test import override_settings, tag
 from django.urls import reverse
 
+from .models import Document, RevisionWork
 from . import vector_store
 from .test_support import DocumentAPIFixture
 
@@ -49,3 +50,37 @@ class ChromaIsolationTests(DocumentAPIFixture):
                 [row["sources"] for row in history.data], [answer.data["sources"]]
             )
             self.assertNotContains(history, other)
+
+        # Mixed collection during upgrade, including a physical obsolete vector.
+        self.client.force_authenticate(self.alice)
+        legacy = Document.objects.create(
+            user=self.alice,
+            title=self.title,
+            file_type="txt",
+            revision=0,
+            active_revision=0,
+            ingestion_status="legacy",
+        )
+        RevisionWork.objects.create(
+            document_id=legacy.pk, owner_id=self.alice.pk, revision=0, file_type="txt"
+        )
+        collection = vector_store.get_user_collection(self.alice.pk)
+        collection.add(
+            ids=[f"doc{legacy.pk}_c0", "obsolete"],
+            embeddings=[[1.0, 0.0], [1.0, 0.0]],
+            documents=["Legacy sample.", "Obsolete sample."],
+            metadatas=[
+                {"document_id": legacy.pk, "title": self.title},
+                {
+                    "doc_id": self.alice_doc.pk,
+                    "revision": 17,
+                    "revision_key": "obsolete",
+                },
+            ],
+        )
+        result = self.client.post(reverse("search"), {"query": "sample"}, format="json")
+        self.assertEqual(
+            {(hit["document_id"], hit["revision"]) for hit in result.data["results"]},
+            {(self.alice_doc.pk, 1), (legacy.pk, 0)},
+        )
+        self.assertNotContains(result, "Obsolete")

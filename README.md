@@ -248,3 +248,41 @@ documents have the same title.
 Before the upgrade, `python manage.py test` from `backend/` passed all 19
 tests on Django 5.1.4 and Python 3.11. The verification workflow runs the
 commands above on pushes and pull requests.
+
+## Document revisions and recovery
+
+Django records the intended revision and SHA-256 of an accepted upload before
+indexing. A durable work row holds its input until publication. The upload
+request attempts ingestion after commit. During a replacement, the file,
+preview, download and search results continue to use the last published revision.
+The document API exposes `revision`, `active_revision`, `ingestion_status`,
+`chunk_count`, `content_hash` and `failure_reason`. A failed first upload has
+no active revision. Repeating a file-only PATCH with identical bytes and type
+reuses its revision. Only a successful publication changes the active pointer.
+
+Set `DOCUMENT_MAX_BYTES` (default 10 MiB), `DOCUMENT_MAX_PDF_PAGES` (200)
+and `DOCUMENT_MAX_DOCX_BYTES` (40 MiB uncompressed). File-only PATCH uses
+the latest intended file type. Include `file_type` when replacing with a
+different format. Malformed files and files with no extractable text return 400.
+
+**Deploy.** Stop old writers and take a consistent backup of the database,
+media directory and Chroma directory. Run `python backend/manage.py migrate`
+before starting the updated workers. Existing records and chunks retain their
+IDs and are served as revision zero. Their hash and count start unknown. Run
+`python backend/manage.py recover_documents --backfill-legacy` with the original
+stores mounted to inventory them without re-embedding. An absent legacy file
+leaves its hash empty; existing vectors remain searchable.
+
+**Recover.** Run `python backend/manage.py recover_documents` after an
+interruption and periodically on a worker with access to the same database,
+media and vector stores. It retries incomplete indexing and file/vector
+cleanup, returning nonzero if work remains. Indexing retries write deterministic
+chunk IDs and recheck the intended revision under a database write lock.
+Deletion commits cleanup identifiers alongside removal of the document;
+physical cleanup can finish later. The database temporarily holds upload bytes
+for pending or failed work and should receive the same protections as media.
+
+**Roll back.** Stop writers and restore the matching pre-upgrade database,
+media and vector backups before deploying the old code. Reversing the schema
+alone discards the work journal and the old application cannot read new vector
+metadata. A backup restore also rolls back writes made since that backup.

@@ -61,6 +61,16 @@ class BrowserFlowTests(StaticLiveServerTestCase):
             )
             page.locator("#uploadSubmitBtn").click()
             expect(page.locator(".card-title")).to_have_text(marker)
+            page.get_by_role("button", name="Replace", exact=True).click()
+            page.locator("#docFile").set_input_files(
+                {"name": "updated.txt", "mimeType": "text/plain", "buffer": (marker + " revised").encode()}
+            )
+            with page.expect_response(lambda r: r.request.method == "PATCH") as replacement:
+                page.locator("#uploadSubmitBtn").click()
+            self.assertEqual(replacement.value.json()["active_revision"], 2)
+            # The browser has uploaded the file. Read its ID from the rendered link.
+            doc_id = int(page.locator("[data-ask]").get_attribute("href").split("/")[2])
+            collection.query.return_value["metadatas"] = [[{"doc_id": doc_id, "revision": 2}]]
             page.locator("[data-ask]").click()
             expect(page.locator("#docTitle")).to_have_text(marker)
             provider.assert_not_called()
