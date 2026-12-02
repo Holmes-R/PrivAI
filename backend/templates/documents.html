@@ -20,8 +20,8 @@
         </div>
 
         <div class="input-group input-group-lg shadow-sm p-1 align-items-center" style="border-radius: 2rem; border: 1px solid #e5e7eb; background: var(--surface-light);">
-            <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="askInput" placeholder="Message PrivAI..." onkeydown="if(event.key==='Enter') askGlobalQuestion()" style="box-shadow: none;">
-            <button class="btn btn-dark rounded-circle me-1 shadow-sm" onclick="askGlobalQuestion()" style="width: 45px; height: 45px; display: flex; align-items: center; justify-content: center; transition: transform 0.2s;">
+            <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="askInput" placeholder="Message PrivAI..." style="box-shadow: none;">
+            <button class="btn btn-dark rounded-circle me-1 shadow-sm" id="askGlobalBtn" style="width: 45px; height: 45px; display: flex; align-items: center; justify-content: center; transition: transform 0.2s;">
                 <i class="bi bi-arrow-up fs-5"></i>
             </button>
         </div>
@@ -78,7 +78,7 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label">File</label>
-                        <input type="file" class="form-control" id="docFile" required onchange="validateFileType()">
+                        <input type="file" class="form-control" id="docFile" required>
                         <div id="fileTypeError" class="d-none mt-1"><small class="text-danger"><i class="bi bi-exclamation-triangle me-1"></i><span id="fileTypeErrorMsg"></span></small></div>
                     </div>
                     <button type="submit" class="btn btn-primary w-100" id="uploadSubmitBtn" disabled>Upload</button>
@@ -102,7 +102,7 @@
                     <p class="mb-0 mt-1 small" id="previewSummaryText"></p>
                 </div>
                 <div class="d-flex gap-2 mb-2">
-                    <button class="btn btn-sm btn-outline-success" id="summarizeBtn" onclick="summarizeDoc()">
+                    <button class="btn btn-sm btn-outline-success" id="summarizeBtn">
                         <i class="bi bi-file-text me-1"></i>Summarize
                     </button>
                 </div>
@@ -129,6 +129,29 @@
         </div>
     </div>
 </div>
+<template id="documentCard">
+        <div class="col-md-4 mb-4">
+            <div class="card glass-panel h-100 card-hover border-0">
+                <div class="card-body d-flex flex-column p-4">
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <div class="p-2 bg-primary bg-opacity-10 rounded text-primary">
+                            <i class="bi bi-file-earmark-text fs-4"></i>
+                        </div>
+                        <span class="badge rounded-pill" data-state></span>
+                    </div>
+                    <h5 class="card-title fw-bold mb-1 text-truncate"></h5>
+                    <p class="small text-muted mb-4"></p>
+                    <div class="mt-auto">
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" data-preview title="Preview"><i class="bi bi-eye text-primary"></i></button>
+                            <a data-ask class="btn btn-success flex-grow-1 rounded-pill shadow-sm" title="Ask Questions"><i class="bi bi-chat-right-text me-2"></i>Ask</a>
+                            <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" data-delete title="Delete"><i class="bi bi-trash text-danger"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+</template>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -138,46 +161,35 @@ let currentPreviewId = null;
 async function loadDocuments() {
     const docs = await api.request('/api/documents/');
     const container = document.getElementById('documentsList');
-    if (!docs || docs.length === 0) {
-        container.innerHTML = '<div class="col-12 text-center py-5"><p class="text-muted"><i class="bi bi-inbox me-2"></i>No documents yet. Upload your first document!</p></div>';
+    if (!docs) return;
+    if (!docs.length) {
+        container.textContent = 'No documents yet. Upload your first document!';
         return;
     }
-    container.innerHTML = docs.map((d, i) => {
-        const indexed = d.chunk_count > 0;
-        return `
-        <div class="col-md-4 mb-4">
-            <div class="card glass-panel h-100 card-hover border-0">
-                <div class="card-body d-flex flex-column p-4">
-                    <div class="d-flex justify-content-between align-items-start mb-3">
-                        <div class="p-2 bg-primary bg-opacity-10 rounded text-primary">
-                            <i class="bi bi-file-earmark-text fs-4"></i>
-                        </div>
-                        ${indexed ? '<span class="badge bg-success bg-opacity-10 text-success border border-success rounded-pill px-2 py-1" title="Indexed"><i class="bi bi-check-circle-fill me-1"></i>Ready</span>' : '<span class="badge bg-warning bg-opacity-10 text-warning border border-warning rounded-pill px-2 py-1" title="Processing"><i class="bi bi-hourglass-split me-1"></i>Indexing</span>'}
-                    </div>
-                    <h5 class="card-title fw-bold mb-1 text-truncate" title="${d.title}">${d.title}</h5>
-                    <p class="small text-muted mb-4">${d.file_type.toUpperCase()} &middot; ${new Date(d.created_at).toLocaleDateString()}</p>
-                    <div class="mt-auto">
-                        <div class="d-flex gap-2">
-                            <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" onclick="previewDoc(${d.id})" title="Preview"><i class="bi bi-eye text-primary"></i></button>
-                            <a href="/documents/${d.id}/ask/" class="btn btn-success flex-grow-1 rounded-pill shadow-sm" title="Ask Questions"><i class="bi bi-chat-right-text me-2"></i>Ask</a>
-                            <button class="btn btn-light rounded-circle p-2 flex-shrink-0 shadow-sm" onclick="confirmDelete(${d.id}, '${d.title.replace(/'/g, "\\'")}')" title="Delete"><i class="bi bi-trash text-danger"></i></button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>`}).join('');
+    container.replaceChildren(...docs.map(doc => {
+        const card = document.getElementById('documentCard').content.cloneNode(true);
+        const state = card.querySelector('[data-state]');
+        state.textContent = doc.chunk_count ? 'Ready' : 'Indexing';
+        state.classList.add(doc.chunk_count ? 'bg-success' : 'bg-warning');
+        const title = card.querySelector('.card-title');
+        title.textContent = title.title = doc.title;
+        card.querySelector('p').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
+        card.querySelector('[data-preview]').addEventListener('click', () => previewDoc(doc.id));
+        card.querySelector('[data-ask]').href = `/documents/${encodeURIComponent(doc.id)}/ask/`;
+        card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
+        return card;
+    }));
 }
 
 async function loadSuggestedQuestions() {
     const data = await api.request('/api/documents/suggest-global/');
     const container = document.getElementById('suggestedQuestions');
-    if (!data || !data.questions || data.questions.length === 0) {
-        container.innerHTML = '<p class="text-muted small mb-0">Upload documents to get AI-suggested questions.</p>';
+    if (!data) return;
+    if (!data.questions.length) {
+        container.textContent = 'Upload documents to get AI-suggested questions.';
         return;
     }
-    container.innerHTML = data.questions.map(q =>
-        `<button class="btn btn-outline-secondary btn-sm rounded-pill suggest-btn shadow-sm" onclick="askGlobal('${q.replace(/'/g, "\\'")}')">${q}</button>`
-    ).join('');
+    renderSuggestions(container, data.questions, askGlobal);
 }
 
 async function showAnswer(data) {
@@ -185,19 +197,14 @@ async function showAnswer(data) {
     const content = document.getElementById('answerContent');
     const sourcesDiv = document.getElementById('answerSources');
 
-    let formatted = data.answer;
-    if (typeof marked !== 'undefined' && marked.parse) {
-        try { formatted = marked.parse(data.answer); } catch(e) {
-            formatted = data.answer.replace(/[#*_\[\]`>|]/g, '').trim();
-        }
-    }
-    content.innerHTML = formatted;
+    renderAnswer(content, data.answer);
 
     if (data.sources && data.sources.length) {
         document.getElementById('sourceCount').textContent = data.sources.length;
-        document.getElementById('sourceList').innerHTML = [...new Set(data.sources.map(s => s.title))].map(t =>
-            `<span class="badge bg-light text-dark border">${t}</span>`
-        ).join('');
+        const titles = [...new Set(data.sources.map(source => source.title))];
+        document.getElementById('sourceList').replaceChildren(
+            ...titles.map(title => element('span', 'badge bg-light text-dark border', title))
+        );
         sourcesDiv.classList.remove('d-none');
     } else {
         sourcesDiv.classList.add('d-none');
@@ -238,10 +245,7 @@ async function askGlobal(question) {
 
     setLoading(false);
 
-    if (!data || data.error) {
-        showAlert('Could not generate answer.', 'warning');
-        return;
-    }
+    if (!data) return;
     showAnswer(data);
 }
 
@@ -260,11 +264,10 @@ async function previewDoc(docId) {
     const data = await api.request(`/api/documents/${docId}/preview/`);
     if (!data) return;
     document.getElementById('previewTitle').textContent = data.title;
-    document.getElementById('previewMeta').innerHTML = `
-        <span class="badge bg-secondary me-1">${data.file_type.toUpperCase()}</span>
-        <span class="badge bg-info me-1">${data.word_count} words</span>
-        <span class="badge bg-${data.indexed ? 'success' : 'warning'}">${data.indexed ? `${data.chunk_count} chunks indexed` : 'Not indexed yet'}</span>
-    `;
+    document.getElementById('previewMeta').textContent = [
+        data.file_type.toUpperCase(), `${data.word_count} words`,
+        data.indexed ? `${data.chunk_count} chunks indexed` : 'Not indexed yet',
+    ].join(' · ');
     document.getElementById('previewContent').textContent = data.content;
     document.getElementById('previewSummary').classList.add('d-none');
     if (summaryCache[docId]) {
@@ -272,7 +275,7 @@ async function previewDoc(docId) {
         document.getElementById('previewSummary').classList.remove('d-none');
     }
     document.getElementById('summarizeBtn').disabled = false;
-    document.getElementById('summarizeBtn').innerHTML = '<i class="bi bi-file-text me-1"></i>Summarize';
+    document.getElementById('summarizeBtn').textContent = 'Summarize';
     new bootstrap.Modal(document.getElementById('previewModal')).show();
 }
 
@@ -280,7 +283,7 @@ async function summarizeDoc() {
     if (!currentPreviewId) return;
     const btn = document.getElementById('summarizeBtn');
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Summarizing...';
+    btn.textContent = 'Summarizing...';
     const data = await api.request(`/api/documents/${currentPreviewId}/summarize/`);
     if (data && data.summary) {
         summaryCache[currentPreviewId] = data.summary;
@@ -288,7 +291,7 @@ async function summarizeDoc() {
         document.getElementById('previewSummary').classList.remove('d-none');
     }
     btn.disabled = false;
-    btn.innerHTML = '<i class="bi bi-file-text me-1"></i>Summarize';
+    btn.textContent = 'Summarize';
 }
 
 function confirmDelete(docId, title) {
@@ -300,7 +303,7 @@ function confirmDelete(docId, title) {
 document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
     if (!deleteTargetId) return;
     const result = await api.request(`/api/documents/${deleteTargetId}/`, 'DELETE');
-    if (result !== false) {
+    if (result) {
         bootstrap.Modal.getInstance(document.getElementById('deleteModal')).hide();
         loadDocuments();
     }
@@ -320,7 +323,7 @@ function validateFileType() {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = function(e) {
+    reader.addEventListener('load', function(e) {
         const bytes = new Uint8Array(e.target.result);
         const expected = typeSelect.value;
         let valid = true;
@@ -353,28 +356,35 @@ function validateFileType() {
         } else {
             submitBtn.disabled = false;
         }
-    };
+    });
     reader.readAsArrayBuffer(file.slice(0, 8));
 }
 
+document.getElementById('askInput').addEventListener('keydown', event => {
+    if (event.key === 'Enter') askGlobalQuestion();
+});
+document.getElementById('askGlobalBtn').addEventListener('click', askGlobalQuestion);
+document.getElementById('docFile').addEventListener('change', validateFileType);
+document.getElementById('summarizeBtn').addEventListener('click', summarizeDoc);
 document.getElementById('docType').addEventListener('change', validateFileType);
 
 document.getElementById('uploadForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const submitBtn = document.getElementById('uploadSubmitBtn');
     submitBtn.disabled = true;
-    submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Wait for a minute...';
+    submitBtn.textContent = 'Uploading...';
 
     const formData = new FormData();
     formData.append('title', document.getElementById('docTitle').value);
     formData.append('file_type', document.getElementById('docType').value);
     formData.append('file', document.getElementById('docFile').files[0]);
-    const result = await api.upload('/api/documents/', formData);
+    const result = await api.request('/api/documents/', 'POST', formData);
     
     submitBtn.disabled = false;
-    submitBtn.innerHTML = 'Upload';
+    submitBtn.textContent = 'Upload';
     
     if (result) {
+        showAlert('Upload successful!', 'success');
         bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
         document.getElementById('uploadForm').reset();
         loadDocuments();

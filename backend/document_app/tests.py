@@ -24,6 +24,16 @@ class DocumentIsolationTests(DocumentAPIFixture):
                 self.assertNotContains(response, "Violet sample.", status_code=404)
                 self.assertNotContains(response, self.title, status_code=404)
 
+    def test_file_url_is_an_owner_only_attachment(self):
+        response = self.client.get(self.alice_doc.file.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/octet-stream")
+        self.assertTrue(response["Content-Disposition"].startswith("attachment;"))
+        self.assertEqual(b"".join(response.streaming_content), b"Amber sample.")
+        self.assertEqual(self.client.get(self.bob_doc.file.url).status_code, 404)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get(self.alice_doc.file.url).status_code, 401)
+
     def test_only_owner_can_delete(self):
         foreign = reverse("document-detail", args=[self.bob_doc.pk])
         self.assertEqual(self.client.delete(foreign).status_code, 404)

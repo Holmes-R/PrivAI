@@ -14,18 +14,15 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
-from django.conf import settings
-from django.conf.urls.static import static
+from document_app.views import download_document
 from django.contrib import admin
 from django.urls import include, path
 
 urlpatterns = [
+    path("media/<path:filename>", download_document, name="document-download"),
     path('admin/', admin.site.urls),
     path("auth/", include("auth_app.urls")),
     path("api/documents/", include("document_app.urls")),
     path("api/history/", include("feedback_app.urls")),
     path("", include("frontend_app.urls")),
 ]
-
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

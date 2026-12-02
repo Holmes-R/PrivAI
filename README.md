@@ -46,7 +46,7 @@ A fully functional private RAG system deployed and accessible online. Users can 
 - Export chat history as Markdown file
 
 ### 🔐 Authentication & Security
-- JWT-based authentication (access + refresh tokens)
+- HttpOnly browser sessions and JWT access/refresh tokens for API clients
 - Per-user vector collections — no data leakage between users
 - All embeddings stored locally in ChromaDB
 - Session-free API design (no cookies, no CSRF)
@@ -70,7 +70,7 @@ A fully functional private RAG system deployed and accessible online. Users can 
 | Layer | Technology |
 |---|---|
 | Backend | Django 5.1, Django REST Framework |
-| Auth | SimpleJWT (access + refresh tokens) |
+| Auth | Django sessions (browser), SimpleJWT (API clients) |
 | Vector DB | ChromaDB (persistent, per-user collections) |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) |
 | LLM | Google Gemini (1.5-flash, 2.0-flash-lite, etc.) |
@@ -150,6 +150,20 @@ backend/
 
 ---
 
+## Browser and API authentication
+
+The browser posts to `/auth/session/login/`, `/auth/session/register/`, and
+`/auth/session/logout/`. Same-origin writes send the masked token rendered in
+the page as `X-CSRFToken`, including multipart uploads. After deployment,
+existing browser users sign in once to establish a session. Both login
+endpoints share a limit of 10 requests per minute per peer IP in Django's
+cache. With the default local-memory cache each worker has its own limit,
+and clients behind the same reverse proxy can share a bucket.
+
+API clients continue to use the JWT routes below and send
+`Authorization: Bearer <access token>`. Serve private `/media/` requests
+through Django so its owner check and attachment headers apply.
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
@@ -183,8 +197,10 @@ cd backend
 ruff check .
 DEBUG=True python manage.py check
 DEBUG=True python manage.py makemigrations --check --dry-run
-python manage.py test --exclude-tag=integration
+python manage.py test --exclude-tag=integration --exclude-tag=browser
 python manage.py test --tag=integration
+python -m playwright install --with-deps chromium --only-shell
+python manage.py test --tag=browser
 ```
 
 The test requirements use the production dependency pins and omit model

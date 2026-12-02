@@ -46,14 +46,17 @@
             </div>
         </div>
         
+        {% if not user.is_authenticated %}
         <div id="indexAuth" class="mt-4">
             <a href="/login/" class="btn btn-primary btn-lg rounded-pill px-5 py-3 me-3 shadow-sm">Get Started <i class="bi bi-arrow-right ms-2"></i></a>
             <a href="/register/" class="btn btn-outline-secondary btn-lg rounded-pill px-5 py-3">Create Account</a>
         </div>
-        <div id="indexApp" class="d-none mt-4">
+        {% else %}
+        <div id="indexApp" class="mt-4">
             <a href="/documents/" class="btn btn-primary btn-lg rounded-pill px-5 py-3 me-3 shadow-sm">Go to Documents <i class="bi bi-arrow-right ms-2"></i></a>
             <a href="/ask/" class="btn btn-success btn-lg rounded-pill px-5 py-3 shadow-sm">Ask Questions</a>
         </div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

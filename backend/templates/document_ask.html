@@ -11,7 +11,7 @@
                     <small class="text-muted" id="docMeta"></small>
                 </div>
             </div>
-            <button class="btn btn-outline-primary rounded-pill px-3 shadow-sm" id="exportChatBtn" onclick="exportChat()" title="Export chat history">
+            <button class="btn btn-outline-primary rounded-pill px-3 shadow-sm" id="exportChatBtn" title="Export chat history">
                 <i class="bi bi-download me-1"></i>Export
             </button>
         </div>
@@ -48,17 +48,15 @@
 {% endblock %}
 {% block scripts %}
 <script>
-if (!api.isAuthenticated()) { window.location.href = '/login/'; }
+document.getElementById('exportChatBtn').addEventListener('click', exportChat);
 
 const DOC_ID = {{ doc_id }};
 let chatHistory = [];
 
 async function loadDocInfo() {
-    const docs = await api.request('/api/documents/');
-    if (!docs) { window.location.href = '/documents/'; return; }
-    const doc = docs.find(d => d.id === DOC_ID);
-    if (!doc) { window.location.href = '/documents/'; return; }
-    document.getElementById('docTitle').innerHTML = `<i class="bi bi-file-earmark-text me-2"></i>${doc.title}`;
+    const doc = await api.request(`/api/documents/${DOC_ID}/`);
+    if (!doc) return;
+    document.getElementById('docTitle').textContent = doc.title;
     document.getElementById('docMeta').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
 }
 
@@ -66,49 +64,32 @@ async function loadSuggestedQuestions() {
     const data = await api.request(`/api/documents/${DOC_ID}/suggest/`);
     if (!data || !data.questions) return;
     const container = document.getElementById('suggestionsList');
-    container.innerHTML = data.questions.map(q =>
-        `<button class="btn btn-outline-success btn-sm suggest-btn" onclick="askSuggested('${q.replace(/'/g, "\\'")}')">${q}</button>`
-    ).join('');
+    renderSuggestions(container, data.questions, askSuggested);
     document.getElementById('suggestedQuestions').classList.remove('d-none');
 }
 
 function askSuggested(question) {
     document.getElementById('question').value = question;
-    document.getElementById('askForm').dispatchEvent(new Event('submit'));
+    document.getElementById('askForm').requestSubmit();
 }
 
 async function loadHistory() {
     const history = await api.request(`/api/history/chat/?document_id=${DOC_ID}`);
     const container = document.getElementById('chatHistory');
-    if (!history || history.length === 0) {
-        document.getElementById('emptyState').classList.remove('d-none');
-        document.getElementById('suggestedQuestions').classList.remove('d-none');
-        container.innerHTML = '';
-        return;
-    }
-    document.getElementById('emptyState').classList.add('d-none');
+    if (!history) return;
+    document.getElementById('emptyState').classList.toggle('d-none', history.length !== 0);
     chatHistory = history;
-    container.innerHTML = history.map((h, i) => `
-        <div class="mb-5 chat-card" style="animation-delay:${i*0.03}s">
-            <div class="d-flex justify-content-end mb-4">
-                <div class="bg-secondary bg-opacity-10 px-4 py-3 rounded-4 text-dark" style="max-width: 75%;">
-                    <p class="mb-0 fs-6">${h.question}</p>
-                </div>
-            </div>
-            <div class="d-flex align-items-start">
-                <div class="flex-shrink-0 me-3 mt-1 border rounded-circle bg-white shadow-sm d-flex align-items-center justify-content-center" style="width: 36px; height: 36px;">
-                    <i class="bi bi-stars text-success"></i>
-                </div>
-                <div class="flex-grow-1" style="max-width: 90%;">
-                    <div class="answer-content">${marked.parse(h.answer)}</div>
-                    <div class="d-flex justify-content-between align-items-center mt-2 pt-2">
-                        ${h.sources && h.sources.length ? `<small class="badge bg-secondary bg-opacity-10 text-secondary border rounded-pill fw-normal"><i class="bi bi-link-45deg me-1"></i>${h.sources.length} sources</small>` : '<span></span>'}
-                        <small class="text-muted" style="font-size: 0.75rem;">${new Date(h.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</small>
-                    </div>
-                </div>
-            </div>
-        </div>
-    `).join('');
+    container.replaceChildren(...history.slice().reverse().map(conversationEntry));
+}
+
+function conversationEntry(entry) {
+    const card = element('div', 'mb-5 chat-card');
+    const question = element('p', 'bg-secondary bg-opacity-10 px-4 py-3 rounded-4', entry.question);
+    const answer = element('div', 'answer-content');
+    renderAnswer(answer, entry.answer);
+    const time = new Date(entry.created_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    card.append(question, answer, element('small', 'text-muted', `${entry.sources.length} sources · ${time}`));
+    return card;
 }
 
 async function exportChat() {
@@ -163,7 +144,6 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
     });
 
     document.getElementById('loadingSpinner').classList.add('d-none');
-    document.getElementById('question').value = '';
     
     // Re-enable inputs
     askInput.disabled = false;
@@ -172,6 +152,7 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
     askInput.focus();
 
     if (data) {
+        askInput.value = '';
         const container = document.getElementById('chatHistory');
         const entry = {
             question: question,
@@ -180,32 +161,13 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
             created_at: new Date().toISOString()
         };
         chatHistory.push(entry);
-        container.insertAdjacentHTML('afterbegin', `
-            <div class="mb-5 chat-card">
-                <div class="d-flex justify-content-end mb-4">
-                    <div class="bg-secondary bg-opacity-10 px-4 py-3 rounded-4 text-dark" style="max-width: 75%;">
-                        <p class="mb-0 fs-6">${question}</p>
-                    </div>
-                </div>
-                <div class="d-flex align-items-start">
-                    <div class="flex-shrink-0 me-3 mt-1 border rounded-circle bg-white shadow-sm d-flex align-items-center justify-content-center" style="width: 36px; height: 36px;">
-                        <i class="bi bi-stars text-success"></i>
-                    </div>
-                    <div class="flex-grow-1" style="max-width: 90%;">
-                        <div>${marked.parse(data.answer)}</div>
-                        <div class="d-flex justify-content-between align-items-center mt-2 pt-2">
-                            ${data.sources && data.sources.length ? `<small class="badge bg-secondary bg-opacity-10 text-secondary border rounded-pill fw-normal"><i class="bi bi-link-45deg me-1"></i>${data.sources.length} sources</small>` : '<span></span>'}
-                            <small class="text-muted" style="font-size: 0.75rem;">Just now</small>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `);
+        container.prepend(conversationEntry(entry));
     }
 });
 
 loadDocInfo();
-loadHistory();
+document.getElementById('askForm').querySelector('button').disabled = true;
+loadHistory().finally(() => { document.getElementById('askForm').querySelector('button').disabled = false; });
 loadSuggestedQuestions();
 </script>
 {% endblock %}

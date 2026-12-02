@@ -1,5 +1,7 @@
 import os
 import logging
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions
 from rest_framework.parsers import MultiPartParser, FormParser
 from rest_framework.response import Response
@@ -184,3 +186,14 @@ def suggest_questions_view(request, doc_id):
         return Response({"questions": questions})
     except Exception as e:
         return Response({"error": str(e)}, status=500)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def download_document(request, filename):
+    doc = get_object_or_404(Document, user=request.user, file=filename)
+    try:
+        stream = doc.file.open("rb")
+    except FileNotFoundError as exc:
+        raise Http404 from exc
+    return FileResponse(stream, as_attachment=True, content_type="application/octet-stream")

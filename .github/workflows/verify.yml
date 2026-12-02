@@ -22,6 +22,10 @@ jobs:
       - name: Migration drift
         run: DEBUG=True python manage.py makemigrations --check --dry-run
       - name: Fast tests
-        run: python manage.py test --exclude-tag=integration
+        run: python manage.py test --exclude-tag=integration --exclude-tag=browser
       - name: Temporary Chroma integration
         run: python manage.py test --tag=integration
+      - name: Browser session and rendering
+        run: |
+          python -m playwright install --with-deps chromium --only-shell
+          python manage.py test --tag=browser
