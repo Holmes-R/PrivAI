@@ -42,6 +42,7 @@ class Document(models.Model):
     )
     active_revision = models.PositiveIntegerField(null=True, blank=True)
     chunk_count = models.PositiveIntegerField(null=True, blank=True)
+    chunk_format = models.PositiveSmallIntegerField(default=0)
     failure_reason = models.CharField(max_length=96, blank=True)
 
     class Meta:

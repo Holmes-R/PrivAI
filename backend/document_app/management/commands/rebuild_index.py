@@ -1,11 +1,11 @@
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from document_app.chunking import chunk_blocks
 from document_app.lifecycle import vector_batches
 from document_app.models import Document
-from django.conf import settings
-from document_app.uploads import upload_text
-from document_app.utils import chunk_text, extract_text_from_file
-from document_app.vector_store import server_client
+from document_app.uploads import upload_blocks
+from document_app.vector_store import get_embedding_model, server_client
 
 
 class Command(BaseCommand):
@@ -21,25 +21,31 @@ class Command(BaseCommand):
         if client.count_collections():
             raise CommandError("Rebuild requires an empty target database.")
         count = 0
+        model = get_embedding_model()
+        max_tokens = (
+            getattr(model, "max_seq_length", None) or settings.EMBEDDING_MAX_TOKENS
+        )
         for doc in Document.objects.exclude(active_revision=None).iterator():
             try:
-                if doc.chunk_count == 0:
-                    continue
-                if doc.active_revision == 0:
-                    text = extract_text_from_file(doc.file, doc.file_type)
-                else:
-                    with doc.file.open("rb") as file:
-                        text = upload_text(
-                            file.read(settings.DOCUMENT_MAX_BYTES + 1), doc.file_type
-                        )
-                chunks = chunk_text(text)
-                if doc.chunk_count is not None and len(chunks) != doc.chunk_count:
+                with doc.file.open("rb") as file:
+                    data = file.read(settings.DOCUMENT_MAX_BYTES + 1)
+                chunks = chunk_blocks(
+                    upload_blocks(data, doc.file_type),
+                    document_id=doc.pk,
+                    revision=doc.active_revision,
+                    title=doc.title,
+                    tokenizer=getattr(model, "tokenizer", None),
+                    max_tokens=max_tokens,
+                    overlap_tokens=settings.CHUNK_OVERLAP_TOKENS,
+                )
+                if not chunks:
                     raise ValueError
-                if doc.chunk_count != 0 and not chunks:
-                    raise ValueError
-                collection = client.get_or_create_collection(name=f"user_{doc.user_id}")
+                collection = client.get_or_create_collection(
+                    name=f"user_{doc.user_id}",
+                    metadata={"hnsw:space": settings.RETRIEVAL_METRIC},
+                )
                 for _, batch in vector_batches(
-                    doc.pk, doc.active_revision, doc.title, chunks
+                    doc.pk, doc.active_revision, doc.title, chunks, model=model
                 ):
                     collection.upsert(**batch)
                 count += 1

@@ -2,10 +2,12 @@
 
 import re
 
-from .generation import GenerationInput
-from .utils import extract_text_from_file
 from django.db import connections
+
+from .citations import compact_citation
+from .generation import GenerationInput
 from .retrieval import retrieve, still_active
+from .utils import extract_text_from_file
 
 
 def question_input(user_id, question, n_results, active, history):
@@ -24,13 +26,25 @@ def question_input(user_id, question, n_results, active, history):
         ) < 0.8 * len(text):
             continue
         text = text[:2000]
-        excerpts.append(f"[Source {len(excerpts) + 1} - {hit['title']}] {text}")
-        sources.append({**hit, "text": text})
+        location = []
+        if hit.get("page") is not None:
+            location.append(f"page {hit['page']}")
+        if hit.get("section"):
+            location.append(hit["section"])
+        label = f" - {hit['title']}"
+        if location:
+            label += f" ({', '.join(location)})"
+        number = len(excerpts) + 1
+        excerpts.append(f"[Source {number}{label}] {text}")
+        sources.append(compact_citation(hit, number))
     evidence = "\n\n".join(excerpts)
     turns = [f"Question: {q[:2000]}\nAnswer: {a[:1500]}" for q, a in reversed(history)]
     conversation = "Prior conversation:\n" + "\n".join(turns) if turns else ""
     return GenerationInput(
-        f"Answer using only the sources. Use Markdown and cite [Source N].\nQuestion: {question}",
+        "Answer using only the sources below. Cite every factual claim with "
+        "[Source N]. If the sources do not contain the answer, say you do not "
+        "know instead of guessing. Use Markdown.\n"
+        f"Question: {question}",
         evidence,
         sources,
         conversation,

@@ -69,14 +69,16 @@ class WorkerTests(DocumentAPIFixture):
         ):
             call_command("recover_documents")
             tasks.execute(job.pk)
-            self.assertEqual(upsert.call_count, 4)
+            job.refresh_from_db()
+            self.assertEqual(upsert.call_count, job.total_chunks)
+            self.assertGreater(job.total_chunks, 1)
             self.assertTrue(
                 all(len(c.kwargs["embeddings"]) == 1 for c in upsert.call_args_list)
             )
         progress = self.client.get(url).data
         self.assertEqual(
             (progress["state"], progress["completed_chunks"], progress["attempts"]),
-            ("complete", 4, 1),
+            ("complete", job.total_chunks, 1),
         )
         self.assertEqual(self.client.post(url).status_code, 409)
         self.assertEqual(

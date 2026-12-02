@@ -41,6 +41,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "ingestion_status",
             "failure_reason",
             "chunk_count",
+            "chunk_format",
             "job_url",
         ]
         read_only_fields = [

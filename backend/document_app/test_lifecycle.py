@@ -220,7 +220,7 @@ class LifecycleTests(DocumentAPIFixture):
 class LegacyMigrationTests(TransactionTestCase):
     def test_existing_file_and_unversioned_chunks(self):
         previous = ("document_app", "0001_initial")
-        latest = ("document_app", "0003_worker_jobs")
+        latest = ("document_app", "0004_document_chunk_format")
         executor = MigrationExecutor(connection)
         executor.migrate([previous])
         self.addCleanup(lambda: MigrationExecutor(connection).migrate([latest]))

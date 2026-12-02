@@ -14,12 +14,14 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 from privai_django.config import (
     DEFAULT_ALLOWED_HOSTS,
     DEFAULT_CSRF_TRUSTED_ORIGINS,
     env_bool,
+    env_float,
     env_int,
     get_database_config,
     get_secret_key,
@@ -232,8 +234,18 @@ CHROMA_PORT = env_int("CHROMA_PORT", 8000)
 CHROMA_SSL = env_bool("CHROMA_SSL", False)
 INGEST_BATCH_SIZE = 32
 INGEST_LEASE_SECONDS = 120
+
+# Chunking and retrieval. RETRIEVAL_MIN_SCORE is calibrated by
+# ``manage.py evaluate_retrieval`` against the synthetic evaluation corpus.
+EMBEDDING_MAX_TOKENS = env_int("EMBEDDING_MAX_TOKENS", 256)
+CHUNK_OVERLAP_TOKENS = env_int("CHUNK_OVERLAP_TOKENS", 32)
+RETRIEVAL_METRIC = os.getenv("RETRIEVAL_METRIC", "cosine")
+RETRIEVAL_MIN_SCORE = env_float("RETRIEVAL_MIN_SCORE", 0.1)
+RETRIEVAL_SCORE_MARGIN = env_float("RETRIEVAL_SCORE_MARGIN", 0.25)
+RETRIEVAL_FETCH_MULTIPLIER = env_int("RETRIEVAL_FETCH_MULTIPLIER", 3)
+if RETRIEVAL_METRIC not in {"cosine", "l2"}:
+    raise ImproperlyConfigured("RETRIEVAL_METRIC must be 'cosine' or 'l2'.")
 if env_bool("REQUIRE_SHARED_BUCKET", False) and not os.getenv("AWS_STORAGE_BUCKET_NAME"):
-    from django.core.exceptions import ImproperlyConfigured
     raise ImproperlyConfigured("Shared media requires AWS_STORAGE_BUCKET_NAME.")
 if os.getenv("AWS_STORAGE_BUCKET_NAME"):
     STORAGES["default"] = {"BACKEND": "storages.backends.s3.S3Storage"}

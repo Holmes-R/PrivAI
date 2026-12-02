@@ -1,22 +1,26 @@
-from time import monotonic
-from django.db import transaction
 from functools import partial
+from time import monotonic
+
 from django.conf import settings
-from rest_framework import serializers
-from feedback_app.models import ChatHistory
-from . import generation, rag
-from django.http import FileResponse, Http404
 from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
-from rest_framework import generics, permissions
-from rest_framework.parsers import MultiPartParser, FormParser
-from rest_framework.response import Response
+from django.urls import reverse
+from feedback_app.models import ChatHistory
+from rest_framework import generics, permissions, serializers
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from . import generation, rag
+from .citations import validate_citations
 from .models import Document
-from .serializers import DocumentSerializer
 from .retrieval import active_documents, retrieve, still_active
+from .serializers import DocumentSerializer
 from .utils import extract_text_from_file
+from .vector_store import get_user_collection
 
 
 class DocumentListCreateView(generics.ListCreateAPIView):
@@ -46,8 +50,16 @@ def search_documents(request):
     if not query:
         return Response({"error": "query required"}, status=400)
 
-    hits = retrieve(request.user.pk, query, 5, active_documents(request.user.pk))
-    return Response({"results": still_active(hits, request.user.pk)})
+    hits = still_active(
+        retrieve(request.user.pk, query, 5, active_documents(request.user.pk)),
+        request.user.pk,
+    )
+    return Response(
+        {
+            "results": hits,
+            "metric": hits[0]["metric"] if hits else settings.RETRIEVAL_METRIC,
+        }
+    )
 
 
 class ModeSerializer(serializers.Serializer):
@@ -85,7 +97,12 @@ def generation_response(mode, prepare, action, deadline):
         )
     data = {"outcome": "success", "mode": mode}
     if action == "answer":
-        data.update(answer=text, sources=sources)
+        data.update(
+            answer=text,
+            sources=sources,
+            citations=sources,
+            citation_validation=validate_citations(text, sources),
+        )
     elif action == "summary":
         data["summary"] = text
     else:
@@ -151,7 +168,7 @@ def ask_documents(request):
                 document=doc,
                 question=question,
                 answer=response.data["answer"],
-                sources=response.data["sources"],
+                sources=response.data.get("citations", response.data["sources"]),
             )
     return response
 
@@ -193,6 +210,72 @@ def preview_document(request, doc_id):
         )
     except (OSError, ValueError, ValidationError):
         return Response({"detail": "Document preview unavailable."}, status=503)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def source_passage(request, doc_id, chunk_id):
+    """Open one authorized passage behind a citation."""
+    doc = get_object_or_404(Document, pk=doc_id, user=request.user)
+    if doc.active_revision is None:
+        return Response(
+            {
+                "outcome": "source_unavailable",
+                "detail": "This source is not available.",
+            },
+            status=410,
+        )
+    try:
+        result = get_user_collection(request.user.pk).get(
+            ids=[chunk_id], include=["documents", "metadatas"]
+        ) or {}
+    except Exception:  # noqa: BLE001 - the index may be down; do not leak details
+        return Response(
+            {
+                "outcome": "source_unavailable",
+                "detail": "The source index is unavailable.",
+            },
+            status=503,
+        )
+    ids = result.get("ids") or []
+    if not ids:
+        return Response(
+            {
+                "outcome": "source_removed",
+                "detail": "This passage was removed when the document changed.",
+            },
+            status=410,
+        )
+    meta = (result.get("metadatas") or [{}])[0] or {}
+    owner = meta.get("doc_id", meta.get("document_id"))
+    try:
+        revision = int(meta.get("revision", 0))
+    except (TypeError, ValueError):
+        revision = 0
+    if owner != doc.pk:
+        raise Http404
+    if revision != doc.active_revision:
+        return Response(
+            {
+                "outcome": "source_superseded",
+                "detail": "This passage belongs to an older document revision.",
+            },
+            status=410,
+        )
+    text = (result.get("documents") or [""])[0] or ""
+    return Response(
+        {
+            "document_id": doc.pk,
+            "revision": revision,
+            "chunk_id": chunk_id,
+            "title": doc.title,
+            "page": meta.get("page"),
+            "section": meta.get("section") or "",
+            "excerpt": text[:4000],
+            "open_url": reverse("document-preview", args=[doc.pk])
+            + f"?revision={revision}",
+        }
+    )
 
 
 def document_generation(request, action, doc_id=None):
@@ -249,6 +332,7 @@ def download_document(request, filename):
 @permission_classes([IsAuthenticated])
 def ingestion_job(request, doc_id, revision):
     from django.utils import timezone
+
     from .models import RevisionWork
     from .tasks import dispatch_after_commit
 

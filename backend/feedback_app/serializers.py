@@ -1,4 +1,6 @@
+from document_app.citations import normalize_history_source
 from rest_framework import serializers
+
 from .models import ChatHistory
 
 
@@ -6,15 +8,11 @@ class ChatHistorySerializer(serializers.ModelSerializer):
     sources = serializers.SerializerMethodField()
 
     def get_sources(self, row):
-        # Legacy saved sources refer to revision zero. Keep the conversation itself.
-        current = self.context.get("active_revisions", {})
-        return [
-            s
-            for s in row.sources
-            if isinstance(s, dict)
-            and s.get("document_id") in current
-            and current[s["document_id"]] == s.get("revision", 0)
-        ]
+        documents = self.context.get("documents", {})
+        normalized = (
+            normalize_history_source(source, documents) for source in row.sources
+        )
+        return [source for source in normalized if source is not None]
 
     class Meta:
         model = ChatHistory

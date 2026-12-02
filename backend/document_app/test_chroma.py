@@ -46,9 +46,12 @@ class ChromaIsolationTests(DocumentAPIFixture):
             self.assertNotContains(answer, other)
             history = self.client.get(reverse("chat-history"))
             self.assertEqual(history.status_code, 200)
+            stored = history.data[0]["sources"]
             self.assertEqual(
-                [row["sources"] for row in history.data], [answer.data["sources"]]
+                [(s["document_id"], s["chunk_id"]) for s in stored],
+                [(s["document_id"], s["chunk_id"]) for s in answer.data["sources"]],
             )
+            self.assertTrue(all(s["status"] == "available" for s in stored))
             self.assertNotContains(history, other)
 
         # Mixed collection during upgrade, including a physical obsolete vector.

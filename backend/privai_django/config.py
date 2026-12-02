@@ -63,6 +63,23 @@ def env_int(
         ) from exc
 
 
+def env_float(
+    name: str,
+    default: float,
+    env: Mapping[str, str] | None = None,
+) -> float:
+    """Read a float environment variable with a clear configuration error."""
+    raw = _env(env).get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a number, got {raw!r}."
+        ) from exc
+
+
 def parse_csv(
     value: str | None,
     default: Iterable[str] = (),

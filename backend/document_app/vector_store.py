@@ -46,7 +46,11 @@ def _get_client():
 
 def get_user_collection(user_id: int):
     collection_name = f"user_{user_id}"
-    return _get_client().get_or_create_collection(name=collection_name)
+    # New collections use cosine explicitly. Existing collections keep their
+    # original space until the reindex command rebuilds them.
+    return _get_client().get_or_create_collection(
+        name=collection_name, metadata={"hnsw:space": settings.RETRIEVAL_METRIC}
+    )
 
 
 def server_client(host, port, ssl=False):

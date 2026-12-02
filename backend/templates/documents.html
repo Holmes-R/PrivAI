@@ -43,7 +43,7 @@
             <div id="answerSources" class="d-none ms-5 ps-2">
                 <div class="d-flex align-items-center flex-wrap gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
                     <small class="text-muted fw-bold"><i class="bi bi-journal-text me-1"></i> <span id="sourceCount"></span> Sources Used:</small>
-                    <div id="sourceList" class="d-flex flex-wrap gap-1"></div>
+                    <div id="sourceList" class="row g-2"></div>
                 </div>
             </div>
         </div>
@@ -226,12 +226,10 @@ async function showAnswer(data) {
 
     renderAnswer(content, data.answer);
 
-    if (data.sources && data.sources.length) {
-        document.getElementById('sourceCount').textContent = data.sources.length;
-        const titles = [...new Set(data.sources.map(source => source.title))];
-        document.getElementById('sourceList').replaceChildren(
-            ...titles.map(title => element('span', 'badge bg-light text-dark border', title))
-        );
+    const citations = data.citations || data.sources || [];
+    if (citations.length) {
+        document.getElementById('sourceCount').textContent = citations.length;
+        renderCitations(document.getElementById('sourceList'), citations);
         sourcesDiv.classList.remove('d-none');
     } else {
         sourcesDiv.classList.add('d-none');

@@ -69,4 +69,82 @@ function renderAnswer(target, value) {
     target.replaceChildren(fragment);
 }
 
+function citationMeta(source) {
+    const parts = [];
+    if (source.page !== null && source.page !== undefined) parts.push(`Page ${source.page}`);
+    if (source.section) parts.push(source.section);
+    if (source.status && source.status !== 'available') parts.push(source.status);
+    return parts.join(' · ');
+}
+
+function renderCitations(container, sources) {
+    const list = Array.isArray(sources) ? sources : [];
+    if (list.length === 0) {
+        container.replaceChildren(element('p', 'text-muted small mb-0', 'No source references were returned.'));
+        return;
+    }
+    container.replaceChildren(...list.map(source => {
+        const card = element('div', 'col-md-6 glass-panel p-3 rounded-4 citation-card');
+        const heading = element('div', 'd-flex justify-content-between align-items-start gap-2');
+        heading.append(element('strong', 'text-primary', source.title || 'Source'));
+        const meta = citationMeta(source);
+        if (meta) heading.append(element('small', 'text-muted text-end', meta));
+        card.append(heading);
+        if (source.excerpt) {
+            card.append(element('p', 'small text-muted mt-2 mb-2', source.excerpt));
+        }
+        if (source.status === 'superseded' || source.status === 'removed') {
+            card.append(element('small', 'text-warning', 'This source is no longer available.'));
+        } else if (source.open_url) {
+            const button = element('button', 'btn btn-sm btn-outline-primary rounded-pill', 'Open source');
+            button.type = 'button';
+            button.addEventListener('click', () => openSource(source.open_url));
+            card.append(button);
+        }
+        return card;
+    }));
+}
+
+async function openSource(url) {
+    const data = await api.request(url);
+    if (data) showSourcePassage(data);
+}
+
+function showSourcePassage(data) {
+    let modal = document.getElementById('sourcePassageModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.className = 'modal fade';
+        modal.id = 'sourcePassageModal';
+        modal.tabIndex = -1;
+        modal.setAttribute('aria-hidden', 'true');
+        const dialog = element('div', 'modal-dialog modal-lg modal-dialog-scrollable');
+        const content = element('div', 'modal-content rounded-4');
+        const header = element('div', 'modal-header');
+        const title = element('h5', 'modal-title');
+        const close = element('button', 'btn-close');
+        close.type = 'button';
+        close.setAttribute('data-bs-dismiss', 'modal');
+        close.setAttribute('aria-label', 'Close');
+        header.append(title, close);
+        const body = element('div', 'modal-body');
+        body.append(
+            element('p', 'text-muted small source-meta mb-2'),
+            element('div', 'source-excerpt')
+        );
+        body.lastChild.style.whiteSpace = 'pre-wrap';
+        content.append(header, body);
+        dialog.append(content);
+        modal.append(dialog);
+        document.body.append(modal);
+    }
+    modal.querySelector('.modal-title').textContent = data.title || 'Source';
+    const parts = [];
+    if (data.page) parts.push(`Page ${data.page}`);
+    if (data.section) parts.push(data.section);
+    modal.querySelector('.source-meta').textContent = parts.join(' · ');
+    modal.querySelector('.source-excerpt').textContent = data.excerpt || '';
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+}
+
 document.getElementById('logoutBtn')?.addEventListener('click', () => api.logout());

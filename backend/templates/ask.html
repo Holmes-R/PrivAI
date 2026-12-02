@@ -73,12 +73,7 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
 
     if (!data) return;
     renderAnswer(document.getElementById('answerText'), data.answer);
-    document.getElementById('sourcesList').replaceChildren(...data.sources.map(source => {
-        const card = element('div', 'col-md-6 glass-panel p-3 rounded-4');
-        card.append(element('strong', 'text-primary', source.title),
-                    element('p', 'small text-muted', source.text));
-        return card;
-    }));
+    renderCitations(document.getElementById('sourcesList'), data.citations || data.sources);
     document.getElementById('answerSection').classList.remove('d-none');
 });
 </script>

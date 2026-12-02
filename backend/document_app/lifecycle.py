@@ -1,18 +1,19 @@
 import hashlib
 from datetime import timedelta
-from django.conf import settings
-from django.core.files.base import ContentFile
-from django.utils import timezone
 from pathlib import Path
 from uuid import uuid4
 
+from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
 from django.db.models import F
+from django.utils import timezone
 
+from .chunking import CHUNK_FORMAT, chunk_blocks
 from .models import Document, RevisionWork
-from .uploads import read_upload, upload_text
-from .utils import chunk_text
+from .uploads import read_upload, upload_blocks
 from .vector_store import get_embedding_model, get_user_collection
 
 
@@ -32,7 +33,7 @@ def lock_document(pk):
 
 
 @transaction.atomic
-def submit(user, values, pk=None):
+def submit(user, values, pk=None, *, force_reindex=False):
     from .tasks import dispatch_after_commit, queue_cleanup
 
     values = values.copy()
@@ -72,7 +73,8 @@ def submit(user, values, pk=None):
     data = read_upload(file, kind)
     digest = hashlib.sha256(data).hexdigest()
     if (
-        current
+        not force_reindex
+        and current
         and current.revision
         and current.file_type == kind
         and doc.content_hash == digest
@@ -107,32 +109,69 @@ def submit(user, values, pk=None):
     return doc
 
 
-def vector_batches(doc_id, revision, title, chunks):
+def enqueue_reindex(doc):
+    """Queue a fresh revision of an already stored document.
+
+    The active revision keeps serving until the new one is published, so the
+    reindex command is safe to run while users are asking questions.
+    """
+    if not doc.file or doc.file_type not in {"pdf", "txt", "docx"}:
+        return None
+    try:
+        with doc.file.open("rb") as stream:
+            data = stream.read(settings.DOCUMENT_MAX_BYTES + 1)
+    except (FileNotFoundError, OSError):
+        return None
+    if len(data) > settings.DOCUMENT_MAX_BYTES:
+        raise ValueError("Document exceeds the upload size limit.")
+    name = Path(doc.file.name).name[-100:] or f"document.{doc.file_type}"
+    upload = SimpleUploadedFile(name, data)
+    return submit(
+        doc.user,
+        {"title": doc.title, "file_type": doc.file_type, "file": upload},
+        doc.pk,
+        force_reindex=True,
+    )
+
+
+def vector_batches(doc_id, revision, title, chunks, model=None):
     key = revision_key(doc_id, revision)
-    model = get_embedding_model()
-    if revision:
-        prefix = key + ":"
-        metadata = {
-            "doc_id": doc_id,
-            "revision": revision,
-            "revision_key": key,
-            "title": title,
-        }
-    else:
-        prefix = f"doc{doc_id}_c"
-        metadata = {"document_id": doc_id, "title": title}
+    model = model or get_embedding_model()
     for start in range(0, len(chunks), settings.INGEST_BATCH_SIZE):
-        texts = [
-            f"[{title}]: {chunk}"
-            for chunk in chunks[start : start + settings.INGEST_BATCH_SIZE]
-        ]
+        batch = chunks[start : start + settings.INGEST_BATCH_SIZE]
+        texts = [chunk.embedding_text(title) for chunk in batch]
+        metadatas = []
+        for chunk in batch:
+            if revision:
+                metadata = {
+                    # New revisions deliberately omit ``document_id`` so a
+                    # legacy revision-0 cleanup cannot delete them.
+                    "doc_id": doc_id,
+                    "revision": revision,
+                    "revision_key": key,
+                    "title": title,
+                    "chunk_id": chunk.chunk_id,
+                    "ordinal": chunk.ordinal,
+                    "content_type": chunk.kind,
+                }
+                if chunk.page is not None:
+                    metadata["page"] = chunk.page
+                if chunk.section:
+                    metadata["section"] = chunk.section
+            else:
+                metadata = {
+                    "document_id": doc_id,
+                    "title": title,
+                    "chunk_id": chunk.chunk_id,
+                }
+            metadatas.append(metadata)
         yield (
             start,
             {
-                "ids": [f"{prefix}{i}" for i in range(start, start + len(texts))],
+                "ids": [chunk.chunk_id for chunk in batch],
                 "documents": texts,
                 "embeddings": model.encode(texts, normalize_embeddings=True).tolist(),
-                "metadatas": [metadata for _ in texts],
+                "metadatas": metadatas,
             },
         )
 
@@ -151,11 +190,26 @@ def process(job_id, token):
     if title is None:
         return
     data = bytes(job.payload)
-    chunks = chunk_text(upload_text(data, job.file_type))
+    model = get_embedding_model()
+    blocks = upload_blocks(data, job.file_type)
+    max_tokens = getattr(model, "max_seq_length", None) or settings.EMBEDDING_MAX_TOKENS
+    chunks = chunk_blocks(
+        blocks,
+        document_id=job.document_id,
+        revision=job.revision,
+        title=title,
+        tokenizer=getattr(model, "tokenizer", None),
+        max_tokens=max_tokens,
+        overlap_tokens=settings.CHUNK_OVERLAP_TOKENS,
+    )
+    if not chunks:
+        raise ValueError("No chunkable text.")
     if not owned.update(total_chunks=len(chunks)):
         return
     collection = get_user_collection(job.owner_id)
-    for start, batch in vector_batches(job.document_id, job.revision, title, chunks):
+    for start, batch in vector_batches(
+        job.document_id, job.revision, title, chunks, model=model
+    ):
         with transaction.atomic():
             if (
                 not lock_document(job.document_id)
@@ -192,6 +246,7 @@ def process(job_id, token):
             file_type=job.file_type,
             ingestion_status="ready",
             failure_reason="",
+            chunk_format=CHUNK_FORMAT,
         )
         RevisionWork.objects.filter(pk=job.pk).update(filename=actual)
         queue_cleanup(
