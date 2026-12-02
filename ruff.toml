@@ -1,0 +1,3 @@
+target-version = "py311"
+# The Django verification suite covers the web application.
+extend-exclude = ["backend/vector_engine"]

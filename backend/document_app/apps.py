@@ -6,4 +6,4 @@ class DocumentAppConfig(AppConfig):
     name = 'document_app'
 
     def ready(self):
-        import document_app.signals
+        import document_app.signals  # noqa: F401 (register post_save receiver)

@@ -168,3 +168,33 @@ backend/
 | GET | `/api/history/chat/` | Chat history |
 
 ---
+
+## Verification
+
+Use Python 3.11, as in the Docker image. From a clean checkout, create a
+virtual environment at the repository root and run Django from `backend/`
+so its test runner discovers all application tests.
+
+```sh
+python3.11 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-test.txt
+cd backend
+ruff check .
+DEBUG=True python manage.py check
+DEBUG=True python manage.py makemigrations --check --dry-run
+python manage.py test --exclude-tag=integration
+python manage.py test --tag=integration
+```
+
+The test requirements use the production dependency pins and omit model
+runtimes. The suite needs no provider credentials or downloaded models.
+Use the default SQLite configuration in a clean environment. Django creates
+a test database, uploaded files use temporary media storage, and the
+integration test creates and closes a temporary persistent Chroma client.
+It exercises upload, indexing, retrieval, and history for two owners whose
+documents have the same title.
+
+Before the upgrade, `python manage.py test` from `backend/` passed all 19
+tests on Django 5.1.4 and Python 3.11. The verification workflow runs the
+commands above on pushes and pull requests.

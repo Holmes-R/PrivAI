@@ -131,3 +131,25 @@ class DatabaseConfigTests(SimpleTestCase):
                 Path("/tmp/privai"),
                 env={"DATABASE_URL": "postgresql://user:pass@db:5432/"},
             )
+
+
+class ProductionSettingsTests(SimpleTestCase):
+    def test_startup_defaults_without_development_environment(self):
+        import os
+        import runpy
+        import secrets
+        from unittest.mock import patch
+
+        settings_file = Path(__file__).with_name("settings.py")
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("dotenv.load_dotenv"),
+            patch("privai_django.config.is_running_tests", return_value=False),
+        ):
+            with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_SECRET_KEY"):
+                runpy.run_path(str(settings_file))
+            os.environ["DJANGO_SECRET_KEY"] = secrets.token_urlsafe(50)
+            production = runpy.run_path(str(settings_file))
+            self.assertFalse(production["DEBUG"])
+            for setting in ("SECURE_SSL_REDIRECT", "SESSION_COOKIE_SECURE", "CSRF_COOKIE_SECURE"):
+                self.assertTrue(production[setting], setting)

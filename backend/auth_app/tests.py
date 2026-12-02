@@ -40,7 +40,12 @@ class AuthPermissionTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertIn("access", response.data)
+        refreshed = self.client.post("/auth/token/refresh/", {"refresh": response.data["refresh"]})
+        self.assertEqual(refreshed.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer " + refreshed.data["access"])
+        profile = self.client.get("/auth/me/")
+        self.assertEqual(profile.status_code, status.HTTP_200_OK)
+        self.assertEqual(profile.data["email"], "login-user@example.com")
 
     def test_profile_requires_authentication(self):
         response = self.client.get("/auth/me/")
@@ -49,3 +54,9 @@ class AuthPermissionTests(APITestCase):
     def test_document_list_requires_authentication(self):
         response = self.client.get("/api/documents/")
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_default_permission_requires_authentication(self):
+        from rest_framework.permissions import IsAuthenticated
+        from rest_framework.views import APIView
+
+        self.assertEqual(list(APIView.permission_classes), [IsAuthenticated])

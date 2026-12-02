@@ -1,0 +1,11 @@
+# Use the production pins for dependencies shared with the Django application.
+-c requirements.txt
+Django
+djangorestframework
+djangorestframework_simplejwt
+PyJWT
+python-dotenv
+python-docx
+whitenoise
+chromadb
+ruff==0.14.6

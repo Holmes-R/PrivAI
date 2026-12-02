@@ -1,11 +1,9 @@
 import logging
-import requests
 from django.db.models.signals import post_save
 from django.dispatch import receiver
-from django.conf import settings
 from .models import Document
 from .utils import extract_text_from_file, chunk_text
-from .vector_store import get_embedding_model, get_user_collection, _get_client
+from .vector_store import get_embedding_model, get_user_collection
 
 logger = logging.getLogger(__name__)
 
