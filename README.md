@@ -93,14 +93,16 @@ venv\Scripts\activate    # Windows
 # source venv/bin/activate  # Linux/Mac
 
 # Install
-pip install -r backend\requirements.txt
+pip install -r requirements.txt
 
 # Environment
-copy .env.example .env   # Add GEMINI_API_KEY
+cp .env.example .env
+# Set GEMINI_API_KEY. For production also set a strong DJANGO_SECRET_KEY:
+# python -c "import secrets; print(secrets.token_urlsafe(50))"
 
 # Run
-python backend\manage.py migrate
-python backend\manage.py runserver
+python backend/manage.py migrate
+python backend/manage.py runserver
 ```
 
 > **Note:** First start takes ~30s due to sentence-transformers model download.
@@ -112,9 +114,19 @@ python backend\manage.py runserver
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `GEMINI_API_KEY` | Yes | — | Google Gemini API key |
-| `DJANGO_SECRET_KEY` | No | auto-generated | Django secret |
-| `DEBUG` | No | True | Debug mode |
-| `ALLOWED_HOSTS` | No | `.onrender.com` | Allowed hosts |
+| `DJANGO_SECRET_KEY` | Yes in production | generated in DEBUG/tests | Django/JWT signing secret; must be at least 32 characters |
+| `DEBUG` | No | `False` | Debug mode; set `True` for local development |
+| `ALLOWED_HOSTS` | No | `localhost,127.0.0.1,.onrender.com` | Comma-separated allowed hosts |
+| `CSRF_TRUSTED_ORIGINS` | No | localhost + `*.onrender.com` | Comma-separated trusted origins |
+| `DATABASE_URL` | No | — | `postgresql://...` URL; overrides SQLite |
+| `SQLITE_PATH` | No | `backend/db.sqlite3` | SQLite file path |
+| `SECURE_SSL_REDIRECT` | No | `True` when `DEBUG=False` | Redirect HTTP to HTTPS |
+| `SECURE_HSTS_SECONDS` | No | `31536000` when `DEBUG=False` | HSTS max-age |
+| `SECURE_HSTS_INCLUDE_SUBDOMAINS` | No | `True` when `DEBUG=False` | Include subdomains in HSTS |
+| `SECURE_HSTS_PRELOAD` | No | `False` | Enable HSTS preload |
+| `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` | No | `True` when `DEBUG=False` | Secure cookie flags |
+
+Copy `.env.example` to `.env` and fill in the values. Never commit `.env` or a real secret. In production, `DEBUG=False` without a strong `DJANGO_SECRET_KEY` fails at startup by design.
 
 ---
 

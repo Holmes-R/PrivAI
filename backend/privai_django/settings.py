@@ -11,34 +11,68 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
+
 from dotenv import load_dotenv
+
+from privai_django.config import (
+    DEFAULT_ALLOWED_HOSTS,
+    DEFAULT_CSRF_TRUSTED_ORIGINS,
+    env_bool,
+    env_int,
+    get_database_config,
+    get_secret_key,
+    is_running_tests,
+    parse_csv,
+)
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(os.path.join(BASE_DIR.parent, '.env'))
 
+RUNNING_TESTS = is_running_tests()
+DEBUG = env_bool('DEBUG', False)
+SECRET_KEY = get_secret_key(debug=DEBUG, running_tests=RUNNING_TESTS)
+
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 RAG_URL = os.getenv('RAG_URL', 'http://localhost:8001')
 
+ALLOWED_HOSTS = parse_csv(os.getenv('ALLOWED_HOSTS'), DEFAULT_ALLOWED_HOSTS)
+CSRF_TRUSTED_ORIGINS = parse_csv(
+    os.getenv('CSRF_TRUSTED_ORIGINS'), DEFAULT_CSRF_TRUSTED_ORIGINS
+)
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-68+$n^@$(7vw^hhquh^6v@0uz*%@_4#4u2rj$w^jzr4#0!iz1#')
-
-DEBUG = os.getenv('DEBUG', 'True').lower() in ('true', '1', 'yes')
-
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', '.onrender.com').split(',')
-
-CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS', 'https://*.onrender.com').split(',')
-
+# Render (and most reverse proxies) terminate TLS before forwarding the request.
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
+
+SECURE_SSL_REDIRECT = env_bool(
+    'SECURE_SSL_REDIRECT', not DEBUG and not RUNNING_TESTS
+)
+SECURE_HSTS_SECONDS = env_int(
+    'SECURE_HSTS_SECONDS', 31536000 if not DEBUG and not RUNNING_TESTS else 0
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
+    'SECURE_HSTS_INCLUDE_SUBDOMAINS', not DEBUG and not RUNNING_TESTS
+)
+SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', False)
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = os.getenv('SECURE_REFERRER_POLICY', 'same-origin')
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+
+SESSION_COOKIE_SECURE = env_bool(
+    'SESSION_COOKIE_SECURE', not DEBUG and not RUNNING_TESTS
+)
+CSRF_COOKIE_SECURE = env_bool(
+    'CSRF_COOKIE_SECURE', not DEBUG and not RUNNING_TESTS
+)
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
 
 
 # Application definition
@@ -50,6 +84,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'privai_django.apps.PrivaiDjangoConfig',
     'auth_app',
     'rest_framework',
     'rest_framework_simplejwt',
@@ -98,10 +133,7 @@ WSGI_APPLICATION = 'privai_django.wsgi.application'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': get_database_config(BASE_DIR),
 }
 
 
@@ -139,7 +171,7 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 # Static files (CSS, JavaScript, Images)
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
 STATICFILES_DIRS = [
@@ -156,8 +188,6 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-from datetime import timedelta
-
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
@@ -168,7 +198,8 @@ REST_FRAMEWORK = {
         "rest_framework_simplejwt.authentication.JWTAuthentication",
         "rest_framework.authentication.TokenAuthentication",
     ],
+    # Fail closed: every endpoint must opt in to public access explicitly.
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.AllowAny",
+        "rest_framework.permissions.IsAuthenticated",
     ],
 }

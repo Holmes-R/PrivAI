@@ -1,15 +1,17 @@
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
-from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework import generics, status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import UserProfile
-from .serializer import UserDetailSerializer, UserRegisterSerializer, LoginSerializer
+from .serializer import LoginSerializer, UserDetailSerializer, UserRegisterSerializer
 
 
 class RegisterView(generics.CreateAPIView):
     queryset = UserProfile.objects.all()
     serializer_class = UserRegisterSerializer
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -28,6 +30,8 @@ class RegisterView(generics.CreateAPIView):
 
 class LoginView(generics.GenericAPIView):
     serializer_class = LoginSerializer
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
 
     def post(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -52,7 +56,7 @@ class LoginView(generics.GenericAPIView):
 
 
 class UserProfileView(generics.RetrieveUpdateAPIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = (IsAuthenticated,)
     serializer_class = UserDetailSerializer
 
     def get_object(self):
