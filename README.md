@@ -101,6 +101,9 @@ cp .env.example .env
 # Run
 python backend/manage.py migrate
 python backend/manage.py runserver
+# In separate terminals, start Redis, the Chroma service, and then:
+# cd backend && celery -A privai_django worker --concurrency=1 --loglevel=WARNING
+# python backend/manage.py recover_documents --watch
 ```
 
 > **Note:** First start takes ~30s due to sentence-transformers model download.
@@ -253,7 +256,7 @@ commands above on pushes and pull requests.
 
 Django records the intended revision and SHA-256 of an accepted upload before
 indexing. A durable work row holds its input until publication. The upload
-request attempts ingestion after commit. During a replacement, the file,
+process publishes its SQL work ID to Redis after commit. A Celery worker performs ingestion. During a replacement, the file,
 preview, download and search results continue to use the last published revision.
 The document API exposes `revision`, `active_revision`, `ingestion_status`,
 `chunk_count`, `content_hash` and `failure_reason`. A failed first upload has
@@ -263,7 +266,9 @@ reuses its revision. Only a successful publication changes the active pointer.
 Set `DOCUMENT_MAX_BYTES` (default 10 MiB), `DOCUMENT_MAX_PDF_PAGES` (200)
 and `DOCUMENT_MAX_DOCX_BYTES` (40 MiB uncompressed). File-only PATCH uses
 the latest intended file type. Include `file_type` when replacing with a
-different format. Malformed files and files with no extractable text return 400.
+different format. Size and basic format errors return 400. Deep parser errors,
+page-limit violations and empty PDF/DOCX extraction appear on the job after
+acknowledgment.
 
 **Deploy.** Stop old writers and take a consistent backup of the database,
 media directory and Chroma directory. Run `python backend/manage.py migrate`
@@ -273,16 +278,123 @@ IDs and are served as revision zero. Their hash and count start unknown. Run
 stores mounted to inventory them without re-embedding. An absent legacy file
 leaves its hash empty; existing vectors remain searchable.
 
-**Recover.** Run `python backend/manage.py recover_documents` after an
-interruption and periodically on a worker with access to the same database,
-media and vector stores. It retries incomplete indexing and file/vector
-cleanup, returning nonzero if work remains. Indexing retries write deterministic
-chunk IDs and recheck the intended revision under a database write lock.
-Deletion commits cleanup identifiers alongside removal of the document;
-physical cleanup can finish later. The database temporarily holds upload bytes
-for pending or failed work and should receive the same protections as media.
+**Recover.** Keep one dispatcher running with `recover_documents --watch`.
+It scans SQL every five seconds and republishes due work. The broker transports
+only integer job IDs. A worker claims a two-minute lease, renews it after each
+batch of up to 32 chunks, and uses its claim token and the intended revision as
+publication guards. Interrupted attempts replay deterministic chunk IDs.
+Automatic attempts stop at three; permanent file-validation failures stop
+immediately. Each worker has concurrency one, prefetch one, and a ten-minute
+task limit. A stale or duplicate delivery cannot publish a superseded revision.
+
+A successful upload still returns 201 (replacement 200). Follow `job_url` with
+an authenticated GET for state, attempt count, completed/total chunks, start
+and finish times, and safe failure reason. POST to the same URL to retry a
+failed current revision. Browser clients send the normal CSRF header.
+Cleanup jobs retain their own identifiers after deletion; operators can inspect
+`RevisionWork` and requeue exhausted deletions with
+`recover_documents --retry-failed-cleanup`. Pending and failed input bytes
+are private SQL data and belong in protected database backups.
 
 **Roll back.** Stop writers and restore the matching pre-upgrade database,
 media and vector backups before deploying the old code. Reversing the schema
 alone discards the work journal and the old application cannot read new vector
 metadata. A backup restore also rolls back writes made since that backup.
+
+## Separate web and worker deployment
+
+**Compose.** Copy `.env.example` to `.env`, set a stable `DJANGO_SECRET_KEY`
+and a random URL-safe `POSTGRES_PASSWORD`, then run
+`docker compose up --build -d`. The one-shot `release` service migrates SQL
+before web, worker and dispatcher start. Static assets are collected at image
+build time. PostgreSQL, Redis and the Chroma HTTP service run on the internal
+network; only port 8000 on the web service is published. Media, model cache,
+PostgreSQL, Redis and Chroma have data-only volumes. Configure HTTPS and
+production Django settings when exposing the web service.
+
+**Render.** The Blueprint defines web, worker, dispatcher, managed PostgreSQL,
+private Redis-compatible Key Value, and private Chroma with a data disk.
+Supply a private S3 bucket, its region, and access credentials on the web
+service; the worker references the same settings. The bucket requires object
+read/write/delete access. Django serves downloads through the owner-checked
+media route. Size web and worker instances for their model memory footprint.
+Only the web service has a pre-deploy migration command. Deploy services from
+the same revision and wait for that migration before draining the new queue.
+The Procfile also defines distinct release, web, worker and dispatcher roles.
+
+**Service checks.** `GET /ready/` checks the job schema and the Chroma
+heartbeat. Broker downtime still permits SQL-backed uploads. Check Redis
+with `docker compose exec broker redis-cli ping` and workers with
+`docker compose exec worker celery -A privai_django inspect ping`. A
+queued upload should progress after both Redis and the dispatcher recover.
+For non-Compose development, start `chroma run --path /your/vector/data`
+and point both Django processes at the same `CHROMA_HOST` and `CHROMA_PORT`.
+Only a single-process isolated development run or test may use an embedded
+index (explicit empty `CHROMA_HOST`). Never open one embedded directory from
+both web and worker. Both processes must share storage and use the same
+embedding model.
+
+### Upgrade, backup and restore
+
+1. Quiesce uploads and generation, stop the dispatcher and workers, and stop
+   the web process. Take a PostgreSQL custom-format dump (for example,
+   `pg_dump -Fc -f privai.dump` with private connection settings) or a
+   consistent SQLite backup for an existing development deployment. Back up
+   private media, including object versions if applicable. Stop Chroma before
+   snapshotting its **entire** data directory, including indexes and metadata.
+   Store these backups together with the application version, embedding model
+   and configuration. Keep credentials in the deployment secret store.
+2. For an existing Compose install, preserve the old named volumes. Its
+   `sqlite_data` volume mounted the whole backend directory. Export the
+   database before replacing that service. To transfer SQLite to empty
+   PostgreSQL, run Django migrations on PostgreSQL, securely export Django
+   records with `dumpdata --natural-foreign --exclude contenttypes --exclude
+   auth.permission --output private-data.json` on the stopped SQLite
+   deployment, and run `loaddata private-data.json` on the target with the
+   matching application schema. Protect that file like a database backup.
+   Verify owner, document, history and work-row counts before cutover. Apply
+   remaining migrations once. Preserve all stored media keys.
+3. To move an embedded index without re-embedding, copy the stopped Chroma
+   directory into an empty server data volume and start the **same Chroma
+   version** against that copy. Point web and worker at the server. Verify
+   owner-scoped queries and legacy revision-zero results before unquiescing.
+4. To restore, provision an empty database and restore its matching dump
+   (`pg_restore --exit-on-error --no-owner --dbname=privai privai.dump` for
+   PostgreSQL), then restore the media and Chroma snapshots. Start with an
+   empty dedicated Redis broker. Run release migrations, start the worker and
+   dispatcher, and verify a sample preview, search and job status before
+   reopening writes. SQL recovers incomplete indexing and cleanup work. A
+   rollback across the schema change uses the matching old code and backup set.
+
+### Rebuild a vector server from originals
+
+During maintenance, keep the source database and media fixed. Start a separate
+empty Chroma server. In the worker environment, run:
+
+```sh
+python backend/manage.py rebuild_index --target-host new-vector-host --port 8000
+```
+
+Add `--ssl` for a TLS endpoint. The command reads published files via Django
+storage and rebuilds active revisions with the same embedding model, revision
+keys and bounded batch size. It refuses a nonempty target. If a required
+original is missing, keep serving the old index and restore the missing file
+or use the directory-copy migration to preserve vector-only legacy documents.
+Discard an incomplete target and retry with an empty one. Verify search
+against the new server, switch both web and worker to it, then resume writes.
+Retain the old volume for rollback.
+
+### Process-level verification
+
+A local verification used Django HTTP, PostgreSQL 16, Redis, a separate
+Celery worker and recovery process, and Chroma 1.5.9 over HTTP. The fixture
+was an eight-chunk synthetic text document with a deliberately delayed
+embedding model and one chunk per batch. Upload acknowledgment took 0.199 s;
+listing documents during indexing took 0.055 s. After terminating the worker
+following its first committed batch, the replacement completed attempt two
+in 5.209 s (worker execution time, excluding queue and recovery delay).
+A separate upload during a Redis outage returned in 0.080 s and subsequently
+completed. Restarting services preserved search, preview and job state, and
+cutover to a newly rebuilt vector server passed a search check. These are
+functional measurements on the local host; production throughput depends on
+the model, hardware and storage.

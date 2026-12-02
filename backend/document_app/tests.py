@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from django.urls import reverse
 
 from feedback_app.models import ChatHistory
@@ -39,7 +37,7 @@ class DocumentIsolationTests(DocumentAPIFixture):
         self.assertEqual(self.client.delete(foreign).status_code, 404)
         own = reverse("document-detail", args=[self.alice_doc.pk])
         self.assertEqual(self.client.delete(own).status_code, 204)
-        self.assertFalse(Path(self.alice_doc.file.path).exists())
+        self.assertFalse(self.alice_doc.file.storage.exists(self.alice_doc.file.name))
         self.assertEqual(self.client.get(own).status_code, 404)
         self.client.force_authenticate(self.bob)
         self.assertEqual(self.client.get(foreign).status_code, 200)

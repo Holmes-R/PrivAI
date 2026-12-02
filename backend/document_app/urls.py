@@ -2,6 +2,7 @@
 from django.urls import path
 from . import views
 urlpatterns = [
+    path("<int:doc_id>/jobs/<int:revision>/", views.ingestion_job, name="ingestion-job"),
     path("", views.DocumentListCreateView.as_view(), name="document-list-create"),
     path("<int:pk>/", views.DocumentDetailView.as_view(), name="document-detail"),
     path("<int:doc_id>/preview/", views.preview_document, name="document-preview"),

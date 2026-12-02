@@ -1,36 +1,37 @@
-from django.core.management.base import BaseCommand, CommandError
+from time import sleep
 
-from document_app.lifecycle import (
-    backfill_legacy as inventory_legacy,
-    cleanup_one,
-    process,
-)
+from django.core.management.base import BaseCommand
+from django.db import close_old_connections
+from django.utils import timezone
+
+from document_app.lifecycle import backfill_legacy
 from document_app.models import RevisionWork
+from document_app.tasks import pending, recover
 
 
 class Command(BaseCommand):
-    help = "Retry pending ingestion and cleanup. Optionally inventory revision-zero files and chunks."
+    help = "Republish due SQL jobs; use --watch for continuous broker recovery."
 
     def add_arguments(self, parser):
-        parser.add_argument("--backfill-legacy", action="store_true")
+        parser.add_argument("--watch", action="store_true")
+        parser.add_argument("--backfill-legacy", action="store_true", dest="inventory")
+        parser.add_argument("--retry-failed-cleanup", action="store_true")
 
-    def handle(self, backfill_legacy=False, **options):
-        errors = 0
-        for job in RevisionWork.objects.defer("payload").order_by("pk").iterator():
-            try:
-                if job.cleanup:
-                    cleanup_one(job.pk)
-                    errors += RevisionWork.objects.filter(
-                        pk=job.pk, cleanup=True
-                    ).exists()
-                elif job.revision == 0 and backfill_legacy:
-                    inventory_legacy(job)
-                elif job.revision:
-                    process(job.pk)
-                    errors += RevisionWork.objects.filter(
-                        pk=job.pk, cleanup=False, payload__isnull=False
-                    ).exists()
-            except Exception:
-                errors += 1
-        if errors:
-            raise CommandError(f"{errors} document operations remain pending.")
+    def handle(
+        self, watch=False, inventory=False, retry_failed_cleanup=False, **options
+    ):
+        if inventory:
+            for job in RevisionWork.objects.filter(
+                revision=0, cleanup=False
+            ).iterator():
+                backfill_legacy(job)
+        if retry_failed_cleanup:
+            pending().filter(cleanup=True, state="failed").update(
+                state="queued", attempts=0, publish_after=timezone.now()
+            )
+        while True:
+            close_old_connections()
+            recover()
+            if not watch:
+                return
+            sleep(5)

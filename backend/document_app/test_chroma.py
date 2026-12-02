@@ -11,7 +11,7 @@ from .test_support import DocumentAPIFixture
 @tag("integration")
 class ChromaIsolationTests(DocumentAPIFixture):
     def configure_storage(self, root):
-        self.enterContext(override_settings(BASE_DIR=root))
+        self.enterContext(override_settings(BASE_DIR=root, CHROMA_HOST=""))
         self.enterContext(patch.object(vector_store, "_client", None))
         self.addCleanup(vector_store._get_client().close)
 

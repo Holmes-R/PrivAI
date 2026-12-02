@@ -24,6 +24,8 @@ class DocumentAPIFixture(APITransactionTestCase):
     def setUp(self):
         super().setUp()
         root = Path(self.enterContext(TemporaryDirectory()))
+        from document_app.tasks import execute
+        self.enterContext(patch.object(execute, "apply_async", side_effect=lambda args, **kwargs: execute(*args)))
         self.enterContext(
             override_settings(MEDIA_ROOT=root / "media", GEMINI_API_KEY="", ALLOW_CLOUD_GENERATION=False)
         )

@@ -6,6 +6,7 @@ from rest_framework import serializers
 from feedback_app.models import ChatHistory
 from . import generation, rag
 from django.http import FileResponse, Http404
+from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, permissions
 from rest_framework.parsers import MultiPartParser, FormParser
@@ -171,7 +172,7 @@ def preview_document(request, doc_id):
         return Response({"error": "no file"}, status=400)
 
     try:
-        text = extract_text_from_file(doc.file.path, doc.file_type)
+        text = extract_text_from_file(doc.file, doc.file_type)
         if not Document.objects.filter(
             pk=doc.pk, user=request.user, active_revision=doc.active_revision
         ).exists():
@@ -190,7 +191,7 @@ def preview_document(request, doc_id):
                 "revision": doc.revision,
             }
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, ValidationError):
         return Response({"detail": "Document preview unavailable."}, status=503)
 
 
@@ -242,3 +243,32 @@ def download_document(request, filename):
     return FileResponse(
         stream, as_attachment=True, content_type="application/octet-stream"
     )
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def ingestion_job(request, doc_id, revision):
+    from django.utils import timezone
+    from .models import RevisionWork
+    from .tasks import dispatch_after_commit
+
+    with transaction.atomic():
+        docs = Document.objects.filter(pk=doc_id, user=request.user, revision=revision)
+        if request.method == "POST":
+            docs = docs.select_for_update()
+        doc = get_object_or_404(docs)
+        jobs = RevisionWork.objects.filter(document_id=doc.pk, revision=revision, owner_id=request.user.pk,
+                                          cleanup=False)
+        if request.method == "POST":
+            if not jobs.filter(state="failed", payload__isnull=False).update(
+                attempts=0, state="queued", claim_token=None, lease_until=None, started_at=None, finished_at=None,
+                completed_chunks=0, total_chunks=0, publish_after=timezone.now()):
+                return Response({"detail": "Only failed revisions can be retried."}, status=409)
+            doc.ingestion_status = "processing"
+            doc.failure_reason = ""
+            doc.save(update_fields=["ingestion_status", "failure_reason"])
+            dispatch_after_commit(jobs.values_list("pk", flat=True).get())
+        job = get_object_or_404(jobs.values("state", "attempts", "completed_chunks", "total_chunks",
+                                            "started_at", "finished_at"))
+        return Response({**job, "revision": revision, "failure_reason": doc.failure_reason},
+                        status=202 if request.method == "POST" else 200)

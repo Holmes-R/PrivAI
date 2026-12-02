@@ -18,7 +18,24 @@ from document_app.views import download_document
 from django.contrib import admin
 from django.urls import include, path
 
+def ready(request):
+    from django.http import JsonResponse
+    from document_app.models import RevisionWork
+    from django.conf import settings
+    import requests
+    try:
+        RevisionWork.objects.values("state").first()
+        if settings.CHROMA_HOST:
+            scheme = "https" if settings.CHROMA_SSL else "http"
+            requests.get(f"{scheme}://{settings.CHROMA_HOST}:{settings.CHROMA_PORT}/api/v2/heartbeat",
+                         timeout=2).raise_for_status()
+    except Exception:
+        return JsonResponse({"ready": False}, status=503)
+    return JsonResponse({"ready": True})
+
+
 urlpatterns = [
+    path("ready/", ready),
     path("media/<path:filename>", download_document, name="document-download"),
     path('admin/', admin.site.urls),
     path("auth/", include("auth_app.urls")),

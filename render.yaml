@@ -1,23 +1,86 @@
+databases:
+  - name: privai-db
+    databaseName: privai
+    ipAllowList: []
 services:
+  - type: keyvalue
+    name: privai-broker
+    plan: starter
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+  - type: pserv
+    name: privai-vectors
+    runtime: python
+    buildCommand: pip install chromadb==1.5.9
+    startCommand: chroma run --host 0.0.0.0 --port 8000 --path /var/data/index
+    disk:
+      name: vectors
+      mountPath: /var/data
+      sizeGB: 10
   - type: web
     name: privai
-    env: python
-    buildCommand: |
-      pip install --no-cache-dir -r requirements.txt
-      python backend/manage.py collectstatic --noinput
-      python backend/manage.py migrate --noinput
-    startCommand: gunicorn --chdir backend privai_django.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 600 --log-level info
-    healthCheckPath: /
+    plan: starter
+    runtime: python
+    buildCommand: pip install -r requirements.txt && python backend/manage.py collectstatic --noinput
+    preDeployCommand: python backend/manage.py migrate --noinput
+    startCommand: gunicorn --chdir backend privai_django.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 600
+    healthCheckPath: /ready/
     envVars:
+      - key: REQUIRE_SHARED_BUCKET
+        value: "true"
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        sync: false
       - key: DJANGO_SECRET_KEY
         generateValue: true
-      - key: ALLOW_CLOUD_GENERATION
-        value: "False"
-      - key: DEBUG
-        value: "False"
+      - key: DATABASE_URL
+        fromDatabase: {name: privai-db, property: connectionString}
+      - key: CHROMA_HOST
+        fromService: {type: pserv, name: privai-vectors, property: host}
+      - key: CELERY_BROKER_URL
+        fromService: {type: keyvalue, name: privai-broker, property: connectionString}
       - key: ALLOWED_HOSTS
         value: ".onrender.com"
       - key: CSRF_TRUSTED_ORIGINS
         value: "https://*.onrender.com"
-      - key: WEB_CONCURRENCY
-        value: "1"
+  - type: worker
+    name: privai-worker
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: cd backend && celery -A privai_django worker --concurrency=1 --loglevel=WARNING
+    envVars:
+      - key: REQUIRE_SHARED_BUCKET
+        value: "true"
+      - key: AWS_STORAGE_BUCKET_NAME
+        fromService: {type: web, name: privai, envVarKey: AWS_STORAGE_BUCKET_NAME}
+      - key: AWS_ACCESS_KEY_ID
+        fromService: {type: web, name: privai, envVarKey: AWS_ACCESS_KEY_ID}
+      - key: AWS_SECRET_ACCESS_KEY
+        fromService: {type: web, name: privai, envVarKey: AWS_SECRET_ACCESS_KEY}
+      - key: AWS_S3_REGION_NAME
+        fromService: {type: web, name: privai, envVarKey: AWS_S3_REGION_NAME}
+      - key: DJANGO_SECRET_KEY
+        fromService: {type: web, name: privai, envVarKey: DJANGO_SECRET_KEY}
+      - key: DATABASE_URL
+        fromDatabase: {name: privai-db, property: connectionString}
+      - key: CHROMA_HOST
+        fromService: {type: pserv, name: privai-vectors, property: host}
+      - key: CELERY_BROKER_URL
+        fromService: {type: keyvalue, name: privai-broker, property: connectionString}
+  - type: worker
+    name: privai-dispatcher
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python backend/manage.py recover_documents --watch
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        fromService: {type: web, name: privai, envVarKey: DJANGO_SECRET_KEY}
+      - key: DATABASE_URL
+        fromDatabase: {name: privai-db, property: connectionString}
+      - key: CELERY_BROKER_URL
+        fromService: {type: keyvalue, name: privai-broker, property: connectionString}

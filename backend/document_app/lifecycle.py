@@ -1,5 +1,8 @@
 import hashlib
-import os
+from datetime import timedelta
+from django.conf import settings
+from django.core.files.base import ContentFile
+from django.utils import timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -30,6 +33,8 @@ def lock_document(pk):
 
 @transaction.atomic
 def submit(user, values, pk=None):
+    from .tasks import dispatch_after_commit, queue_cleanup
+
     values = values.copy()
     file = values.pop("file", None)
     if pk is None:
@@ -73,8 +78,8 @@ def submit(user, values, pk=None):
         and doc.content_hash == digest
     ):
         doc.save(update_fields=["title", "remote_id", "remote_url", "updated_at"])
-        if doc.ingestion_status != "ready":
-            transaction.on_commit(lambda: process(current.pk))
+        if doc.ingestion_status == "processing":
+            dispatch_after_commit(current.pk)
         return doc
     if pk:
         doc.revision += 1
@@ -88,7 +93,7 @@ def submit(user, values, pk=None):
     jobs = RevisionWork.objects.filter(document_id=doc.pk, cleanup=False)
     if doc.active_revision is not None:
         jobs = jobs.exclude(revision=doc.active_revision)
-    jobs.update(cleanup=True, payload=None)
+    queue_cleanup(jobs)
     name = Path(file.name).name[-52:]
     job = RevisionWork.objects.create(
         document_id=doc.pk,
@@ -98,98 +103,114 @@ def submit(user, values, pk=None):
         payload=data,
         filename=f"documents/{uuid4().hex}/{name}",
     )
-    transaction.on_commit(lambda: process(job.pk))
+    dispatch_after_commit(job.pk)
     return doc
 
 
-def process(job_id):
-    job = RevisionWork.objects.filter(pk=job_id, cleanup=False).first()
+def vector_batches(doc_id, revision, title, chunks):
+    key = revision_key(doc_id, revision)
+    model = get_embedding_model()
+    if revision:
+        prefix = key + ":"
+        metadata = {
+            "doc_id": doc_id,
+            "revision": revision,
+            "revision_key": key,
+            "title": title,
+        }
+    else:
+        prefix = f"doc{doc_id}_c"
+        metadata = {"document_id": doc_id, "title": title}
+    for start in range(0, len(chunks), settings.INGEST_BATCH_SIZE):
+        texts = [
+            f"[{title}]: {chunk}"
+            for chunk in chunks[start : start + settings.INGEST_BATCH_SIZE]
+        ]
+        yield (
+            start,
+            {
+                "ids": [f"{prefix}{i}" for i in range(start, start + len(texts))],
+                "documents": texts,
+                "embeddings": model.encode(texts, normalize_embeddings=True).tolist(),
+                "metadatas": [metadata for _ in texts],
+            },
+        )
+
+
+def process(job_id, token):
+    from .tasks import queue_cleanup
+
+    owned = RevisionWork.objects.filter(pk=job_id, claim_token=token, cleanup=False)
+    job = owned.first()
     if job is None or job.payload is None:
         return
     intended = Document.objects.filter(
         pk=job.document_id, user_id=job.owner_id, revision=job.revision
-    ).exclude(ingestion_status="ready")
-    intended.filter(ingestion_status="failed").update(
-        ingestion_status="processing", failure_reason=""
     )
     title = intended.values_list("title", flat=True).first()
     if title is None:
         return
-    try:
-        data = bytes(job.payload)
-        chunks = chunk_text(upload_text(data, job.file_type))
-        texts = [f"[{title}]: {chunk}" for chunk in chunks]
-        model = get_embedding_model()
-        embeddings = model.encode(texts, normalize_embeddings=True).tolist()
-        with transaction.atomic():
-            if not lock_document(job.document_id) or not intended.exists():
-                return
-            key = revision_key(job.document_id, job.revision)
-            collection = get_user_collection(job.owner_id)
-            for start in range(0, len(texts), 128):
-                batch = texts[start : start + 128]
-                collection.upsert(
-                    ids=[f"{key}:{i}" for i in range(start, start + len(batch))],
-                    documents=batch,
-                    embeddings=embeddings[start : start + len(batch)],
-                    metadatas=[
-                        {
-                            "doc_id": job.document_id,
-                            "revision": job.revision,
-                            "revision_key": key,
-                            "title": title,
-                        }
-                        for _ in batch
-                    ],
-                )
-            path = Path(default_storage.path(job.filename))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = Path(str(path) + ".part")
-            temporary.write_bytes(data)
-            os.replace(temporary, path)
-            intended.update(
-                active_revision=job.revision,
-                chunk_count=len(texts),
-                file=job.filename,
-                file_type=job.file_type,
-                ingestion_status="ready",
-                failure_reason="",
-            )
-            RevisionWork.objects.filter(pk=job.pk).update(payload=None)
-            RevisionWork.objects.filter(document_id=job.document_id).exclude(
-                pk=job.pk
-            ).update(cleanup=True, payload=None)
-    except Exception:
-        intended.update(
-            ingestion_status="failed",
-            failure_reason="Indexing failed. Retry this revision.",
-        )
+    data = bytes(job.payload)
+    chunks = chunk_text(upload_text(data, job.file_type))
+    if not owned.update(total_chunks=len(chunks)):
         return
-    cleanup_document(job.document_id)
-
-
-def cleanup_document(doc_id):
-    for pk in RevisionWork.objects.filter(document_id=doc_id, cleanup=True).values_list(
-        "pk", flat=True
-    ):
-        cleanup_one(pk)
+    collection = get_user_collection(job.owner_id)
+    for start, batch in vector_batches(job.document_id, job.revision, title, chunks):
+        with transaction.atomic():
+            if (
+                not lock_document(job.document_id)
+                or not intended.exists()
+                or not owned.update(
+                    completed_chunks=start + len(batch["ids"]),
+                    lease_until=timezone.now()
+                    + timedelta(seconds=settings.INGEST_LEASE_SECONDS),
+                )
+            ):
+                return
+            collection.upsert(**batch)
+    with transaction.atomic():
+        if (
+            not lock_document(job.document_id)
+            or not intended.exists()
+            or not owned.update(
+                state="complete",
+                claim_token=None,
+                lease_until=None,
+                finished_at=timezone.now(),
+                payload=None,
+            )
+        ):
+            return
+        # A previous attempt may have died after writing this unpublished, unique key.
+        if default_storage.exists(job.filename):
+            default_storage.delete(job.filename)
+        actual = default_storage.save(job.filename, ContentFile(data))
+        intended.update(
+            active_revision=job.revision,
+            chunk_count=len(chunks),
+            file=actual,
+            file_type=job.file_type,
+            ingestion_status="ready",
+            failure_reason="",
+        )
+        RevisionWork.objects.filter(pk=job.pk).update(filename=actual)
+        queue_cleanup(
+            RevisionWork.objects.filter(document_id=job.document_id).exclude(pk=job.pk)
+        )
 
 
 @transaction.atomic
-def cleanup_one(pk):
-    # Acquire a writer lock before touching external stores. Repeated deletes are safe.
-    if not RevisionWork.objects.filter(pk=pk, cleanup=True).update(cleanup=True):
+def cleanup_one(pk, token):
+    if not RevisionWork.objects.filter(pk=pk, claim_token=token, cleanup=True).update(
+        cleanup=True
+    ):
         return
     work = RevisionWork.objects.get(pk=pk)
-    try:
-        if work.filename and not Document.objects.filter(file=work.filename).exists():
-            default_storage.delete(work.filename)
-            if work.revision:
-                default_storage.delete(work.filename + ".part")
-        collection = get_user_collection(work.owner_id)
-        collection.delete(where=vector_filter(work))
-    except Exception:
-        return
+    if work.filename and not Document.objects.filter(file=work.filename).exists():
+        default_storage.delete(work.filename)
+        if work.revision:
+            default_storage.delete(work.filename + ".part")
+    get_user_collection(work.owner_id).delete(where=vector_filter(work))
     work.delete()
 
 

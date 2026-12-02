@@ -16,6 +16,8 @@ from django.db import close_old_connections, connections
 from django.test import override_settings
 from docx import Document as WordDocument
 
+from .tasks import execute
+from django.utils import timezone
 from . import lifecycle
 from .models import Document, RevisionWork
 from .test_support import DocumentAPIFixture, FakeEmbeddingModel
@@ -40,13 +42,13 @@ class LifecycleTests(DocumentAPIFixture):
             self.alice_doc.content_hash, hashlib.sha256(b"Amber sample.").hexdigest()
         )
         self.assertEqual(self.alice_doc.active_revision, 1)
-        old = Path(self.alice_doc.file.path)
+        old = self.alice_doc.file.name
         response = self.replace()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["revision"], 2)
         self.assertEqual(response.data["active_revision"], 2)
         self.assertEqual(response.data["chunk_count"], 1)
-        self.assertFalse(old.exists())
+        self.assertFalse(self.alice_doc.file.storage.exists(old))
         self.assertEqual(
             self.client.get(self.url + "preview/").data["content"], "Updated sample."
         )
@@ -55,7 +57,7 @@ class LifecycleTests(DocumentAPIFixture):
         )
         calls = self.collection.upsert.call_count
         self.assertEqual(self.replace().data["revision"], 2)
-        lifecycle.process(self.jobs.get().pk)
+        execute(self.jobs.get().pk)
         self.assertEqual(self.collection.upsert.call_count, calls)
 
     def test_invalid_uploads_do_not_consume_revision(self):
@@ -95,23 +97,25 @@ class LifecycleTests(DocumentAPIFixture):
             self.assertIn(
                 "page limit", str(self.replace(pdf.getvalue(), file_type="pdf").data)
             )
-        self.assertIn(
-            "no extractable text",
-            str(self.replace(pdf.getvalue(), file_type="pdf").data),
-        )
+        self.assertEqual(self.client.post(self.url + "jobs/3/").status_code, 202)
+        self.assertIn("no extractable text", self.client.get(self.url).data["failure_reason"])
 
     def test_failed_replacement_and_cleanup_retry(self):
         with patch.object(
             self.collection, "upsert", side_effect=RuntimeError("internal diagnostic")
         ):
             result = self.replace()
+            for _ in range(2):
+                self.jobs.update(publish_after=timezone.now())
+                call_command("recover_documents")
+            result = self.client.get(self.url)
         self.assertEqual(result.data["ingestion_status"], "failed")
         self.assertNotIn("diagnostic", str(result.data))
         self.assertEqual(result.data["active_revision"], 1)
         self.assertEqual(
             self.client.get(self.url + "preview/").data["content"], "Amber sample."
         )
-        call_command("recover_documents")
+        self.assertEqual(self.client.post(self.url + "jobs/2/").status_code, 202)
         self.alice_doc.refresh_from_db()
         self.assertEqual(self.alice_doc.active_revision, 2)
         file_url = self.alice_doc.file.url
@@ -136,6 +140,7 @@ class LifecycleTests(DocumentAPIFixture):
             ).status_code,
             404,
         )
+        RevisionWork.objects.update(publish_after=timezone.now())
         call_command("recover_documents")
         call_command("recover_documents")
         self.assertFalse(self.jobs.exists())
@@ -151,11 +156,12 @@ class LifecycleTests(DocumentAPIFixture):
             RevisionWork.objects.filter(cleanup=True, owner_id=owner_id).exists()
         )
         self.assertTrue(self.jobs.get().cleanup)
+        RevisionWork.objects.update(publish_after=timezone.now())
         call_command("recover_documents")
         self.assertFalse(RevisionWork.objects.exists())
 
     def overlap(self, delete):
-        with patch.object(lifecycle, "process"):
+        with patch.object(execute, "apply_async"):
             queued = self.replace()
         self.assertEqual(queued.data["ingestion_status"], "processing")
         self.assertEqual(queued.data["active_revision"], 1)
@@ -173,7 +179,7 @@ class LifecycleTests(DocumentAPIFixture):
         def index():
             close_old_connections()
             try:
-                lifecycle.process(stale.pk)
+                execute(stale.pk)
             finally:
                 connections.close_all()
 
@@ -193,7 +199,7 @@ class LifecycleTests(DocumentAPIFixture):
             finally:
                 release.set()
             running.result(timeout=5)
-        lifecycle.process(stale.pk)
+        execute(stale.pk)
         self.assertFalse(self.jobs.filter(revision=2).exists())
         if delete:
             self.assertFalse(Document.objects.filter(pk=stale.document_id).exists())
@@ -214,7 +220,7 @@ class LifecycleTests(DocumentAPIFixture):
 class LegacyMigrationTests(TransactionTestCase):
     def test_existing_file_and_unversioned_chunks(self):
         previous = ("document_app", "0001_initial")
-        latest = ("document_app", "0002_versioned_lifecycle")
+        latest = ("document_app", "0003_worker_jobs")
         executor = MigrationExecutor(connection)
         executor.migrate([previous])
         self.addCleanup(lambda: MigrationExecutor(connection).migrate([latest]))
@@ -263,7 +269,7 @@ class LegacyMigrationTests(TransactionTestCase):
                 "results"
             ]
             self.assertEqual([s["text"] for s in result], ["Legacy sample."])
-            call_command("recover_documents", backfill_legacy=True)
+            call_command("recover_documents", inventory=True)
             doc.refresh_from_db()
             self.assertEqual(doc.chunk_count, 1)
             self.assertEqual(

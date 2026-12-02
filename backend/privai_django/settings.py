@@ -55,6 +55,7 @@ if not DEBUG:
 SECURE_SSL_REDIRECT = env_bool(
     'SECURE_SSL_REDIRECT', not DEBUG and not RUNNING_TESTS
 )
+SECURE_REDIRECT_EXEMPT = [r"^ready/$"]
 SECURE_HSTS_SECONDS = env_int(
     'SECURE_HSTS_SECONDS', 31536000 if not DEBUG and not RUNNING_TESTS else 0
 )
@@ -176,7 +177,7 @@ DOCUMENT_MAX_PDF_PAGES = env_int("DOCUMENT_MAX_PDF_PAGES", 200)
 DOCUMENT_MAX_DOCX_BYTES = env_int("DOCUMENT_MAX_DOCX_BYTES", 40 * 1024 * 1024)
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = os.getenv('MEDIA_ROOT', os.path.join(BASE_DIR, 'media'))
 
 # Static files (CSS, JavaScript, Images)
 STATIC_URL = '/static/'
@@ -212,3 +213,30 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ],
 }
+
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_WORKER_CONCURRENCY = 1
+CELERY_TASK_TIME_LIMIT = 600
+CELERY_TASK_PUBLISH_RETRY = False
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "socket_connect_timeout": 1, "socket_timeout": 2, "max_retries": 0,
+    "visibility_timeout": 900,
+}
+CHROMA_HOST = os.getenv("CHROMA_HOST", "" if RUNNING_TESTS else "127.0.0.1")
+CHROMA_PORT = env_int("CHROMA_PORT", 8000)
+CHROMA_SSL = env_bool("CHROMA_SSL", False)
+INGEST_BATCH_SIZE = 32
+INGEST_LEASE_SECONDS = 120
+if env_bool("REQUIRE_SHARED_BUCKET", False) and not os.getenv("AWS_STORAGE_BUCKET_NAME"):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("Shared media requires AWS_STORAGE_BUCKET_NAME.")
+if os.getenv("AWS_STORAGE_BUCKET_NAME"):
+    STORAGES["default"] = {"BACKEND": "storages.backends.s3.S3Storage"}
+    AWS_STORAGE_BUCKET_NAME = os.environ["AWS_STORAGE_BUCKET_NAME"]
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME")
+    AWS_S3_ENDPOINT_URL = os.getenv("AWS_S3_ENDPOINT_URL") or None

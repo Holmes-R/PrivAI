@@ -38,7 +38,7 @@ def question_input(user_id, question, n_results, active, history):
 
 
 def document_input(doc, action):
-    text = extract_text_from_file(doc.file.path, doc.file_type) if doc.file else ""
+    text = extract_text_from_file(doc.file, doc.file_type) if doc.file else ""
     if action == "summary":
         return GenerationInput(
             "Summarize the document in 3–5 concise bullet points.", text[:8000]
@@ -52,7 +52,7 @@ def global_suggestions_input(docs):
     samples = []
     for doc in docs:
         if doc.file:
-            text = extract_text_from_file(doc.file.path, doc.file_type)[:1500]
+            text = extract_text_from_file(doc.file, doc.file_type)[:1500]
             if text.strip():
                 samples.append(f"{doc.title}\n{text}")
     return GenerationInput(

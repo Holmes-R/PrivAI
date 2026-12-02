@@ -63,6 +63,16 @@ class RevisionWork(models.Model):
     payload = models.BinaryField(null=True)
     cleanup = models.BooleanField(default=False, db_index=True)
 
+    state = models.CharField(max_length=12, default="queued", db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+    completed_chunks = models.PositiveIntegerField(default=0)
+    total_chunks = models.PositiveIntegerField(default=0)
+    started_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+    lease_until = models.DateTimeField(null=True)
+    claim_token = models.UUIDField(null=True)
+    publish_after = models.DateTimeField(default=timezone.now, db_index=True)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(

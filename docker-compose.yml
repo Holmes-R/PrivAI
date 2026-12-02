@@ -1,20 +1,90 @@
 name: privai
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://privai:${POSTGRES_PASSWORD:?set a URL-safe POSTGRES_PASSWORD}@sql:5432/privai
+    CELERY_BROKER_URL: redis://broker:6379/0
+    CHROMA_HOST: vectors
+  volumes:
+    - media_data:/app/backend/media
+    - model_cache:/root/.cache/huggingface
 
 services:
-  app:
+  sql:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: privai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: privai
+    volumes: [sql_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, privai]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  broker:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes"]
+    volumes: [broker_data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  vectors:
     build: .
-    container_name: privai
-    ports:
-      - "8000:8000"
-    volumes:
-      - sqlite_data:/app/backend
-      - media_data:/app/backend/media
-      - chroma_data:/app/backend/chroma_db
-    env_file:
-      - .env
+    command: [chroma, run, --host, 0.0.0.0, --port, "8000", --path, /data]
+    volumes: [vector_data:/data]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v2/heartbeat', timeout=2)"]
+      interval: 10s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+  release:
+    <<: *app
+    command: [python, backend/manage.py, migrate, --noinput]
+    depends_on:
+      sql: {condition: service_healthy}
+  web:
+    <<: *app
+    ports: ["8000:8000"]
+    depends_on:
+      release: {condition: service_completed_successfully}
+      vectors: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready/', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+  worker:
+    <<: *app
+    working_dir: /app/backend
+    command: [celery, -A, privai_django, worker, --concurrency=1, --loglevel=WARNING]
+    depends_on:
+      release: {condition: service_completed_successfully}
+      broker: {condition: service_healthy}
+      vectors: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A privai_django inspect ping -d celery@$$HOSTNAME --timeout=5 | grep -q pong"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+  dispatcher:
+    <<: *app
+    command: [python, backend/manage.py, recover_documents, --watch]
+    depends_on:
+      release: {condition: service_completed_successfully}
     restart: unless-stopped
 
 volumes:
-  sqlite_data:
+  sql_data:
+  broker_data:
+  vector_data:
   media_data:
-  chroma_data:
+  model_cache:

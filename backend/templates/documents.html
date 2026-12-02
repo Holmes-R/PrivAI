@@ -161,7 +161,9 @@
 let deleteTargetId = null;
 let currentPreviewId = null;
 
+let refreshList;
 async function loadDocuments() {
+    clearTimeout(refreshList);
     const docs = await api.request('/api/documents/');
     const container = document.getElementById('documentsList');
     if (!docs) return;
@@ -177,6 +179,22 @@ async function loadDocuments() {
             state.textContent += ` · serving revision ${doc.active_revision}`;
         }
         state.title = doc.failure_reason;
+        if (doc.ingestion_status === 'processing' || doc.ingestion_status === 'failed') {
+            const jobUrl = `/api/documents/${doc.id}/jobs/${doc.revision}/`;
+            if (doc.ingestion_status === 'processing') {
+                api.request(jobUrl).then(job => {
+                    if (job) state.textContent += ` · ${job.state} ${job.completed_chunks}/${job.total_chunks}`;
+                });
+            } else {
+                const retry = element('button', 'btn btn-outline-secondary btn-sm', 'Retry indexing');
+                retry.addEventListener('click', async () => {
+                    retry.disabled = true;
+                    await api.request(jobUrl, 'POST');
+                    loadDocuments();
+                });
+                state.after(retry);
+            }
+        }
         state.classList.add(doc.ingestion_status === 'ready' ? 'bg-success' : 'bg-warning');
         const title = card.querySelector('.card-title');
         title.textContent = title.title = doc.title;
@@ -187,6 +205,7 @@ async function loadDocuments() {
         card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
         return card;
     }));
+    if (docs.some(doc => doc.ingestion_status === "processing")) refreshList = setTimeout(loadDocuments, 3000);
 }
 
 async function loadSuggestedQuestions() {
