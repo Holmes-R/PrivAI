@@ -13,7 +13,7 @@ Build a self-hosted document Q&A platform where users can upload documents, get 
 
 ### Action
 - Built a **Django + DRF** backend with JWT-based authentication and per-user ChromaDB vector stores
-- Integrated **Google Gemini** as the primary LLM with automatic fallback through 4 model variants, plus a local HuggingFace fallback (`flan-t5-small`) when API quota is exhausted
+- Run generation locally by default, with optional, explicitly selected Gemini generation
 - Added **sentence-transformers** (`all-MiniLM-L6-v2`) for local embedding generation, keeping all vector data in a local ChromaDB instance
 - Designed a **glassmorphism UI** with per-document Ask pages, cross-document search, suggested questions, document preview with AI summarization, and chat export
 - Implemented **file signature validation** (magic bytes) on both frontend and backend to reject non-document files (images, binaries)
@@ -58,9 +58,8 @@ A fully functional private RAG system deployed and accessible online. Users can 
 - Light theme (dark mode removed on request)
 
 ### 🛡️ Error Resilience
-- Gemini API retry with exponential backoff (3 attempts per model)
-- Automatic fallback through 4 model variants
-- Local HuggingFace model as last resort
+- A 30-second generation deadline covers document preparation, retrieval, and provider calls
+- Transient Gemini failures get at most one retry within the same deadline
 - Binary/garbage chunk detection — corrupt chunks filtered before reaching the LLM
 
 ---
@@ -73,8 +72,7 @@ A fully functional private RAG system deployed and accessible online. Users can 
 | Auth | Django sessions (browser), SimpleJWT (API clients) |
 | Vector DB | ChromaDB (persistent, per-user collections) |
 | Embeddings | sentence-transformers (all-MiniLM-L6-v2) |
-| LLM | Google Gemini (1.5-flash, 2.0-flash-lite, etc.) |
-| Local Fallback | HuggingFace (flan-t5-small) |
+| Generation | Local Hugging Face seq2seq model or deployment-configured Gemini model |
 | Frontend | Django Templates, Bootstrap 5, marked.js |
 | Deployment | Render (Gunicorn) |
 
@@ -97,7 +95,7 @@ pip install -r requirements.txt
 
 # Environment
 cp .env.example .env
-# Set GEMINI_API_KEY. For production also set a strong DJANGO_SECRET_KEY:
+# Provision the local generation model (below). For production set a strong DJANGO_SECRET_KEY:
 # python -c "import secrets; print(secrets.token_urlsafe(50))"
 
 # Run
@@ -109,11 +107,46 @@ python backend/manage.py runserver
 
 ---
 
+## Verify generation
+
+Provision local model weights and tokenizer files before starting workers.
+For the default model, run the following with the production requirements
+installed and a writable persistent model directory:
+
+```sh
+python -c "from huggingface_hub import snapshot_download; snapshot_download('google/flan-t5-small', local_dir='/models/flan-t5-small', allow_patterns=['*.json','*.model','model.safetensors','pytorch_model.bin'])"
+export LOCAL_GENERATION_MODEL=/models/flan-t5-small
+python backend/manage.py verify_generation --mode local
+```
+
+Each worker loads the local model once from disk. For cloud verification, set
+`ALLOW_CLOUD_GENERATION=True`, configure the deployment's `GEMINI_MODEL` and
+supply `GEMINI_API_KEY` through its secret environment. Restart workers, then
+run `python backend/manage.py verify_generation --mode cloud` in that environment.
+The command uses a fixed synthetic sample, prints the outcome, and exits nonzero
+on failure. Choose a model that supports generateContent for the configured
+project. [Gemini API reference](https://ai.google.dev/api/generate-content)
+
+All generation endpoints accept POST with `mode` set to `local` (default) or
+`cloud`. Q&A accepts a nonblank question up to 2,000 characters, 1–10 results
+(default 5), and an optional owned document ID. Django loads the latest three
+turns for that document and user. Client-supplied history is ignored. Successful
+responses include `outcome: success`, the effective mode, and the action's
+answer/sources, summary, or questions. Errors include an outcome and detail:
+`no_evidence` (422), `policy_denied` (403), `provider_unavailable` (503), and
+`timeout` (504). Invalid parameters return 400 and inaccessible documents 404.
+Only successful document Q&A appends history. Workers allow two outstanding
+generation tasks; a busy worker returns 503. A timed-out native operation may
+finish in its occupied slot after the caller receives 504.
+
 ## Environment Variables
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `GEMINI_API_KEY` | Yes | — | Google Gemini API key |
+| `ALLOW_CLOUD_GENERATION` | No | False | Permit users to select Gemini for an action |
+| `GEMINI_MODEL` | For cloud | — | Exact model ID available to the deployment (without the models/ prefix) |
+| `GEMINI_API_KEY` | For cloud | — | Gemini API credential |
+| `LOCAL_GENERATION_MODEL` | For local | google/flan-t5-small | Cached seq2seq model ID or directory readable by each worker |
 | `DJANGO_SECRET_KEY` | Yes in production | generated in DEBUG/tests | Django/JWT signing secret; must be at least 32 characters |
 | `DEBUG` | No | `False` | Debug mode; set `True` for local development |
 | `ALLOWED_HOSTS` | No | `localhost,127.0.0.1,.onrender.com` | Comma-separated allowed hosts |
@@ -135,7 +168,8 @@ Copy `.env.example` to `.env` and fill in the values. Never commit `.env` or a r
 ```
 backend/
 ├── document_app/        # Document CRUD, RAG, vector store
-│   ├── rag.py           # LLM calls, prompt engineering, fallback
+│   ├── rag.py           # Retrieval and generation inputs
+│   ├── generation.py    # Policy, deadline and provider adapters
 │   ├── vector_store.py  # ChromaDB client, embeddings
 │   ├── signals.py       # Auto-index documents on upload
 │   └── utils.py         # Text extraction & chunking
@@ -173,10 +207,10 @@ through Django so its owner check and attachment headers apply.
 | GET | `/api/documents/` | List documents |
 | POST | `/api/documents/` | Upload document |
 | GET | `/api/documents/<id>/preview/` | Preview document |
-| GET | `/api/documents/<id>/summarize/` | AI summary |
-| GET | `/api/documents/<id>/suggest/` | Per-doc question suggestions |
+| POST | `/api/documents/<id>/summarize/` | AI summary |
+| POST | `/api/documents/<id>/suggest/` | Per-doc question suggestions |
 | POST | `/api/documents/ask/` | Ask question (cross-doc or per-doc) |
-| GET | `/api/documents/suggest-global/` | Cross-doc question suggestions |
+| POST | `/api/documents/suggest-global/` | Cross-doc question suggestions |
 | POST | `/api/documents/search/` | Semantic search |
 | DELETE | `/api/documents/<id>/` | Delete document |
 | GET | `/api/history/chat/` | Chat history |

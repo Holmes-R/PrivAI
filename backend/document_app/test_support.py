@@ -25,12 +25,12 @@ class DocumentAPIFixture(APITestCase):
         super().setUp()
         root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(
-            override_settings(MEDIA_ROOT=root / "media", GEMINI_API_KEY="mock")
+            override_settings(MEDIA_ROOT=root / "media", GEMINI_API_KEY="", ALLOW_CLOUD_GENERATION=False)
         )
         self.enterContext(patch.object(vector_store, "_model", FakeEmbeddingModel()))
         self.fake_llm = self.enterContext(
             patch(
-                "document_app.rag._call_llm", return_value="Synthetic inventory answer."
+                "document_app.generation.local_generate", return_value="Synthetic inventory answer."
             )
         )
         self.configure_storage(root)

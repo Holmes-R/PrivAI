@@ -17,9 +17,10 @@
         </div>
 
         <div class="mb-4">
+            {% include "generation_mode.html" with control="cloudMode" action="questions and suggestions" disclosure="Cloud Q&A sends your question, up to five matching excerpts and their titles from this document, and up to three previous question/answer pairs from this conversation. Suggestions send the first 6,000 characters of this document and no history." %}
             <form id="askForm">
                 <div class="input-group input-group-lg shadow-sm p-1 align-items-center" style="border-radius: 2rem; border: 1px solid #e5e7eb; background: var(--surface-light);">
-                    <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="question" placeholder="Message PrivAI..." required style="box-shadow: none;">
+                    <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="question" maxlength="2000" placeholder="Message PrivAI..." required style="box-shadow: none;">
                     <button class="btn btn-dark rounded-circle me-1 shadow-sm" type="submit" style="width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; transition: transform 0.2s;">
                         <i class="bi bi-arrow-up fs-5"></i>
                     </button>
@@ -27,8 +28,9 @@
             </form>
         </div>
 
-        <div id="suggestedQuestions" class="d-none mb-4">
+        <div id="suggestedQuestions" class=" mb-4">
             <small class="text-muted fw-bold"><i class="bi bi-lightbulb me-1"></i>Suggested questions</small>
+            <button id="suggestBtn" class="btn btn-outline-secondary">Generate suggestions</button>
             <div id="suggestionsList" class="d-flex flex-wrap gap-1 mt-1"></div>
         </div>
 
@@ -61,7 +63,7 @@ async function loadDocInfo() {
 }
 
 async function loadSuggestedQuestions() {
-    const data = await api.request(`/api/documents/${DOC_ID}/suggest/`);
+    const data = await api.generate(`/api/documents/${DOC_ID}/suggest/`);
     if (!data || !data.questions) return;
     const container = document.getElementById('suggestionsList');
     renderSuggestions(container, data.questions, askSuggested);
@@ -131,16 +133,10 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
     submitBtn.disabled = true;
     document.querySelectorAll('.suggest-btn').forEach(btn => btn.disabled = true);
 
-    const historyContext = chatHistory.slice(-3).map(h => ({
-        question: h.question,
-        answer: h.answer
-    }));
-
-    const data = await api.request('/api/documents/ask/', 'POST', {
+    const data = await api.generate('/api/documents/ask/', {
         question: question,
         document_id: DOC_ID,
-        n_results: 5,
-        history: historyContext
+        n_results: 5
     });
 
     document.getElementById('loadingSpinner').classList.add('d-none');
@@ -168,6 +164,10 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
 loadDocInfo();
 document.getElementById('askForm').querySelector('button').disabled = true;
 loadHistory().finally(() => { document.getElementById('askForm').querySelector('button').disabled = false; });
-loadSuggestedQuestions();
+document.getElementById('suggestBtn').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await loadSuggestedQuestions(); } finally { button.disabled = false; }
+});
 </script>
 {% endblock %}

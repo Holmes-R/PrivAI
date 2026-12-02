@@ -11,8 +11,8 @@ services:
     envVars:
       - key: DJANGO_SECRET_KEY
         generateValue: true
-      - key: GEMINI_API_KEY
-        sync: false
+      - key: ALLOW_CLOUD_GENERATION
+        value: "False"
       - key: DEBUG
         value: "False"
       - key: ALLOWED_HOSTS

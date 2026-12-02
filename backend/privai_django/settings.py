@@ -36,6 +36,10 @@ RUNNING_TESTS = is_running_tests()
 DEBUG = env_bool('DEBUG', False)
 SECRET_KEY = get_secret_key(debug=DEBUG, running_tests=RUNNING_TESTS)
 
+ALLOW_CLOUD_GENERATION = env_bool("ALLOW_CLOUD_GENERATION", False)
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "").strip()
+LOCAL_GENERATION_MODEL = os.getenv("LOCAL_GENERATION_MODEL", "google/flan-t5-small")
+GENERATION_TIMEOUT_SECONDS = 30
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 RAG_URL = os.getenv('RAG_URL', 'http://localhost:8001')
 

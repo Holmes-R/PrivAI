@@ -15,12 +15,13 @@
             <p class="text-muted mb-0">Ask anything across all your uploaded documents.</p>
         </div>
         
+        {% include "generation_mode.html" with control="cloudMode" action="questions and suggestions" disclosure="Cloud Q&A sends your question and up to 10 matching excerpts with titles. Suggestions send titles and the first 1,500 characters of up to eight recent documents. Neither action sends chat history." %}
+        <button id="suggestBtn" class="btn btn-outline-secondary mb-2">Generate suggestions</button>
         <div id="suggestedQuestions" class="d-flex flex-wrap justify-content-center gap-2 mb-4">
-            <div class="text-muted small py-2"><div class="spinner-border spinner-border-sm me-2"></div>Generating suggestions...</div>
         </div>
 
         <div class="input-group input-group-lg shadow-sm p-1 align-items-center" style="border-radius: 2rem; border: 1px solid #e5e7eb; background: var(--surface-light);">
-            <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="askInput" placeholder="Message PrivAI..." style="box-shadow: none;">
+            <input type="text" class="form-control border-0 bg-transparent px-4 fs-6" id="askInput" maxlength="2000" placeholder="Message PrivAI..." style="box-shadow: none;">
             <button class="btn btn-dark rounded-circle me-1 shadow-sm" id="askGlobalBtn" style="width: 45px; height: 45px; display: flex; align-items: center; justify-content: center; transition: transform 0.2s;">
                 <i class="bi bi-arrow-up fs-5"></i>
             </button>
@@ -96,6 +97,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
+                {% include "generation_mode.html" with control="summaryCloud" action="this summary" disclosure="Cloud summaries send the first 8,000 characters of the selected document. No chat history is sent." %}
                 <div id="previewMeta" class="mb-3"></div>
                 <div id="previewSummary" class="d-none mb-3 p-3 rounded border border-success">
                     <strong><i class="bi bi-file-text me-1"></i>Summary</strong>
@@ -182,7 +184,7 @@ async function loadDocuments() {
 }
 
 async function loadSuggestedQuestions() {
-    const data = await api.request('/api/documents/suggest-global/');
+    const data = await api.generate('/api/documents/suggest-global/');
     const container = document.getElementById('suggestedQuestions');
     if (!data) return;
     if (!data.questions.length) {
@@ -238,7 +240,7 @@ async function askGlobal(question) {
     const container = document.getElementById('answerResult');
     container.classList.add('d-none');
 
-    const data = await api.request('/api/documents/ask/', 'POST', {
+    const data = await api.generate('/api/documents/ask/', {
         question: question,
         n_results: 10
     });
@@ -281,10 +283,12 @@ async function previewDoc(docId) {
 
 async function summarizeDoc() {
     if (!currentPreviewId) return;
+    const docId = currentPreviewId;
     const btn = document.getElementById('summarizeBtn');
     btn.disabled = true;
     btn.textContent = 'Summarizing...';
-    const data = await api.request(`/api/documents/${currentPreviewId}/summarize/`);
+    const data = await api.generate(`/api/documents/${docId}/summarize/`, {}, "summaryCloud");
+    if (docId !== currentPreviewId) return;
     if (data && data.summary) {
         summaryCache[currentPreviewId] = data.summary;
         document.getElementById('previewSummaryText').textContent = data.summary;
@@ -392,6 +396,10 @@ document.getElementById('uploadForm').addEventListener('submit', async (e) => {
 });
 
 loadDocuments();
-loadSuggestedQuestions();
+document.getElementById('suggestBtn').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await loadSuggestedQuestions(); } finally { button.disabled = false; }
+});
 </script>
 {% endblock %}

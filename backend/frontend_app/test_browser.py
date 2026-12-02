@@ -22,7 +22,7 @@ class BrowserFlowTests(StaticLiveServerTestCase):
         )
         media = self.enterContext(TemporaryDirectory())
         self.enterContext(
-            override_settings(MEDIA_ROOT=Path(media), GEMINI_API_KEY="mock")
+            override_settings(MEDIA_ROOT=Path(media), GEMINI_API_KEY="", ALLOW_CLOUD_GENERATION=True)
         )
         self.enterContext(
             patch("document_app.vector_store._model", FakeEmbeddingModel())
@@ -34,7 +34,8 @@ class BrowserFlowTests(StaticLiveServerTestCase):
         self.enterContext(
             patch("document_app.vector_store._client")
         ).get_or_create_collection.return_value = collection
-        self.enterContext(patch("document_app.rag._call_llm", return_value=answer))
+        provider = self.enterContext(patch("document_app.generation.local_generate", return_value=answer))
+        cloud = self.enterContext(patch("document_app.generation.cloud_generate"))
 
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
@@ -62,6 +63,9 @@ class BrowserFlowTests(StaticLiveServerTestCase):
             expect(page.locator(".card-title")).to_have_text(marker)
             page.locator("[data-ask]").click()
             expect(page.locator("#docTitle")).to_have_text(marker)
+            provider.assert_not_called()
+            cloud.assert_not_called()
+            page.locator("#suggestBtn").click()
             suggestion = page.locator("#suggestionsList button").first
             expect(suggestion).to_have_text(answer)
             suggestion.click()
@@ -106,4 +110,6 @@ class BrowserFlowTests(StaticLiveServerTestCase):
             page.wait_for_url(self.live_server_url + "/")
             page.goto(self.live_server_url + "/documents/")
             expect(page.locator("#loginForm")).to_be_visible()
+            self.assertEqual(provider.call_count, 3)
+            cloud.assert_not_called()
             browser.close()

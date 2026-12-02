@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 
@@ -16,14 +17,14 @@ def register_page(request):
 
 @login_required(login_url="/login/")
 def documents_page(request):
-    return render(request, "documents.html")
+    return render(request, "documents.html", {"cloud_enabled": settings.ALLOW_CLOUD_GENERATION})
 
 
 @login_required(login_url="/login/")
 def ask_page(request):
-    return render(request, "ask.html")
+    return render(request, "ask.html", {"cloud_enabled": settings.ALLOW_CLOUD_GENERATION})
 
 
 @login_required(login_url="/login/")
 def document_ask_page(request, doc_id):
-    return render(request, "document_ask.html", {"doc_id": doc_id})
+    return render(request, "document_ask.html", {"doc_id": doc_id, "cloud_enabled": settings.ALLOW_CLOUD_GENERATION})

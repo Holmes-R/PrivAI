@@ -31,17 +31,22 @@ const api = {
         if (response.ok && data !== null) return data;
 
         const expired = response.status === 401 && url !== '/auth/session/login/';
-        let message = data && Object.values(data).flat().join(', ');
+        let message = data?.detail || (data && Object.values(data).flat().join(', '));
         if (response.status === 401) {
             message = url === '/auth/session/login/' ? 'Invalid email or password.'
                 : 'Your session has expired. Sign in again.';
-        } else if (response.status === 403) {
+        } else if (response.status === 403 && data?.outcome !== 'policy_denied') {
             message = 'Permission denied. Reload the page and try again.';
         } else if (response.status === 429) {
             message = 'Too many login attempts. Please try again later.';
         }
         showAlert(message || 'The server could not complete the request.', 'danger', expired);
         return null;
+    },
+
+    generate(url, params = {}, control = 'cloudMode') {
+        const mode = document.getElementById(control)?.checked ? 'cloud' : 'local';
+        return this.request(url, 'POST', {...params, mode});
     },
 
     login(email, password) {

@@ -9,9 +9,10 @@
         </div>
         
         <div class="mb-5">
+            {% include "generation_mode.html" with control="cloudMode" action="this question" disclosure="Cloud Q&A sends your question and up to five matching excerpts with titles from your documents. No chat history is sent." %}
             <form id="askForm">
                 <div class="glass-panel p-2 rounded-4 shadow-sm">
-                    <textarea class="form-control border-0 bg-transparent" id="question" rows="3" placeholder="What would you like to know?" required style="box-shadow: none; resize: none; font-size: 1.1rem;"></textarea>
+                    <textarea class="form-control border-0 bg-transparent" id="question" maxlength="2000" rows="3" placeholder="What would you like to know?" required style="box-shadow: none; resize: none; font-size: 1.1rem;"></textarea>
                     <div class="d-flex justify-content-end mt-2">
                         <button type="submit" class="btn btn-primary rounded-pill px-4 shadow-sm">
                             <i class="bi bi-stars me-2"></i>Generate Answer
@@ -58,7 +59,7 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
     askInput.disabled = true;
     submitBtn.disabled = true;
 
-    const data = await api.request('/api/documents/ask/', 'POST', {
+    const data = await api.generate('/api/documents/ask/', {
         question: question,
         n_results: 5
     });
