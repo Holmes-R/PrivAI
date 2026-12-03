@@ -39,12 +39,14 @@ class DocumentAdmin(admin.ModelAdmin):
     )
 
     def get_readonly_fields(self, request, obj=None):
-        return self.readonly_fields + (("user",) if obj else ())
+        return self.readonly_fields + (("user", "workspace") if obj else ())
 
     def save_model(self, request, obj, form, change):
         values = {
             key: getattr(obj, key) for key in ("title", "remote_id", "remote_url")
         }
+        if not change and obj.workspace_id:
+            values["workspace_id"] = obj.workspace_id
         if isinstance(form.cleaned_data.get("file"), UploadedFile):
             values.update(file=form.cleaned_data["file"], file_type=obj.file_type)
         elif not change:

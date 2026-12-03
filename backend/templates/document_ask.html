@@ -184,7 +184,7 @@ function conversationEntry(entry) {
     renderAnswer(answer, entry.answer);
     const sources = Array.isArray(entry.sources) ? entry.sources : [];
     const sourceList = element('div', 'row g-2 mt-2');
-    if (sources.length) renderCitations(sourceList, sources);
+    if (sources.length) renderCitations(sourceList, sources, entry.id && '/api/history/chat/' + entry.id + '/report/');
     const time = new Date(entry.created_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
     card.append(question, answer, sourceList, element('small', 'text-muted', `${sources.length} sources · ${time}`));
     return card;
@@ -268,6 +268,7 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
         askInput.value = '';
         const container = document.getElementById('chatHistory');
         const entry = {
+            id: data.history_id,
             question: question,
             answer: data.answer,
             sources: data.citations || data.sources || [],

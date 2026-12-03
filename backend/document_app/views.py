@@ -7,25 +7,44 @@ from django.db import transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
-from feedback_app.models import ChatHistory
+from feedback_app.models import ChatHistory, GlobalQuestion
 from rest_framework import generics, permissions, serializers
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 
 from . import generation, rag
+from .access import (
+    accessible_document,
+    accessible_documents,
+    active_documents,
+    sources_allow_cloud,
+    can_edit_document,
+    cloud_allowed_for_documents,
+    document_role,
+    document_still_current,
+    documents_still_current,
+)
 from .citations import validate_citations
 from .generation_cache import generation_key, get_generation, set_generation
 from .metrics import record_generation
-from .models import Document
 from .pagination import StablePageNumberPagination
 from .queries import with_job_state
-from .retrieval import active_documents, retrieve, still_active
+from .retrieval import retrieve, still_active
 from .serializers import DocumentSerializer
 from .state import document_state
 from .text_cache import effective_revision, ensure_document_text, ensure_document_texts
 from .vector_store import get_user_collection
+
+
+class DocumentAccessPermission(BasePermission):
+    """Viewers can read; editors and owners can mutate documents."""
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return bool(document_role(request.user, obj))
+        return can_edit_document(request.user, obj)
 
 
 class DocumentListCreateView(generics.ListCreateAPIView):
@@ -36,7 +55,7 @@ class DocumentListCreateView(generics.ListCreateAPIView):
 
     def get_queryset(self):
         return with_job_state(
-            Document.objects.filter(user=self.request.user)
+            DocumentSerializer.authorized_queryset(self.request.user)
         ).order_by("-created_at", "-pk")
 
     def perform_create(self, serializer):
@@ -45,22 +64,27 @@ class DocumentListCreateView(generics.ListCreateAPIView):
 
 class DocumentDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = DocumentSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, DocumentAccessPermission]
 
     def get_queryset(self):
-        return with_job_state(Document.objects.filter(user=self.request.user))
+        return with_job_state(DocumentSerializer.authorized_queryset(self.request.user))
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def search_documents(request):
     query = request.data.get("query", "")
-    if not query:
+    if not isinstance(query, str) or not query.strip() or len(query) > 2000:
         return Response({"error": "query required"}, status=400)
 
     hits = still_active(
-        retrieve(request.user.pk, query, 5, active_documents(request.user.pk)),
-        request.user.pk,
+        retrieve(
+            request.user.pk,
+            query,
+            5,
+            active_documents(request.user),
+        ),
+        request.user,
     )
     return Response(
         {
@@ -95,30 +119,11 @@ ERRORS = {
 }
 
 
-def document_still_current(user, doc, revision):
-    """Re-check ownership and the readable revision after any cache lookup."""
-    current = (
-        Document.objects.filter(pk=doc.pk, user=user)
-        .only("pk", "active_revision", "revision")
-        .first()
-    )
-    return current is not None and effective_revision(current) == revision
-
-
-def documents_still_current(user, docs):
-    ids = [doc.pk for doc in docs]
-    current = {
-        row.pk: effective_revision(row)
-        for row in Document.objects.filter(pk__in=ids, user=user).only(
-            "pk", "active_revision", "revision"
-        )
-    }
-    return all(current.get(doc.pk) == effective_revision(doc) for doc in docs)
-
-
-def generation_response(mode, prepare, action, deadline):
+def generation_response(mode, prepare, action, deadline, cloud_allowed=None):
     try:
-        text, sources = generation.generate(mode, prepare, deadline, action=action)
+        text, sources = generation.generate(
+            mode, prepare, deadline, action=action, cloud_allowed=cloud_allowed
+        )
     except generation.GenerationError as exc:
         record_generation(action, mode, exc.outcome)
         status, detail = ERRORS[exc.outcome]
@@ -153,26 +158,27 @@ def ask_documents(request):
     doc_id = params.get("document_id")
     history = []
     if doc_id is not None:
-        doc = get_object_or_404(Document, pk=doc_id, user=request.user)
+        doc = get_object_or_404(accessible_documents(request.user), pk=doc_id)
         history = list(
             ChatHistory.objects.filter(user=request.user, document=doc)
             .order_by("-created_at", "-pk")
             .values_list("question", "answer")[:3]
         )
     question = params["question"]
-    owner_id = request.user.pk
-    active = active_documents(owner_id, doc_id)
+    active = active_documents(request.user, doc_id)
     response = generation_response(
         params["mode"],
         lambda: rag.question_input(
-            owner_id, question, params["n_results"], active, history
+            request.user, question, params["n_results"], active, history
         ),
         "answer",
         deadline,
+        cloud_allowed=lambda data: sources_allow_cloud(request.user, data.sources),
     )
     if (
         response.status_code == 200
-        and still_active(response.data["sources"], owner_id) != response.data["sources"]
+        and still_active(response.data["sources"], request.user)
+        != response.data["sources"]
     ):
         return Response(
             {
@@ -183,33 +189,54 @@ def ask_documents(request):
         )
     if doc_id is not None and response.status_code == 200:
         with transaction.atomic():
-            doc = get_object_or_404(
-                Document.objects.select_for_update(), pk=doc_id, user=request.user
+            doc = (
+                accessible_documents(request.user)
+                .select_for_update()
+                .filter(pk=doc_id)
+                .first()
             )
-            if doc.active_revision != active[doc.pk][0]:
+            expected = active.get(doc_id)
+            current = (
+                active_documents(request.user, doc_id).get(doc_id)
+                if doc is not None
+                else None
+            )
+            if (
+                doc is None
+                or expected is None
+                or current is None
+                or current[0] != expected[0]
+            ):
                 return Response(
                     {
                         "outcome": "no_evidence",
-                        "detail": "The indexed document changed. Ask again.",
+                        "detail": "Access or the indexed document changed. Ask again.",
                     },
                     status=409,
                 )
-            ChatHistory.objects.create(
+            row = ChatHistory.objects.create(
                 user=request.user,
                 document=doc,
                 question=question,
                 answer=response.data["answer"],
                 sources=response.data.get("citations", response.data["sources"]),
             )
+            response.data["history_id"] = row.pk
+            response.data["report_url"] = reverse("report-answer", args=[row.pk])
+    elif response.status_code == 200:
+        row = GlobalQuestion.objects.create(user=request.user, question=question, sources=[
+            {key: source[key] for key in ("document_id", "revision", "chunk_id")}
+            for source in response.data["sources"]
+        ])
+        response.data["report_url"] = reverse("report-global", args=[row.pk])
     return response
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def preview_document(request, doc_id):
-    try:
-        doc = Document.objects.get(id=doc_id, user=request.user)
-    except Document.DoesNotExist:
+    doc = accessible_document(request.user, doc_id)
+    if doc is None:
         return Response({"error": "not found"}, status=404)
 
     if "revision" in request.query_params and request.query_params["revision"] != str(
@@ -249,7 +276,9 @@ def preview_document(request, doc_id):
 @permission_classes([IsAuthenticated])
 def source_passage(request, doc_id, chunk_id):
     """Open one authorized passage behind a citation."""
-    doc = get_object_or_404(Document, pk=doc_id, user=request.user)
+    doc = accessible_document(request.user, doc_id)
+    if doc is None:
+        raise Http404
     if doc.active_revision is None:
         return Response(
             {
@@ -259,7 +288,7 @@ def source_passage(request, doc_id, chunk_id):
             status=410,
         )
     try:
-        result = get_user_collection(request.user.pk).get(
+        result = get_user_collection(doc.user_id).get(
             ids=[chunk_id], include=["documents", "metadatas"]
         ) or {}
     except Exception:  # noqa: BLE001 - the index may be down; do not leak details
@@ -295,6 +324,8 @@ def source_passage(request, doc_id, chunk_id):
             },
             status=410,
         )
+    if not document_still_current(request.user, doc, revision):
+        raise Http404
     text = (result.get("documents") or [""])[0] or ""
     return Response(
         {
@@ -320,10 +351,12 @@ def document_generation(request, action, doc_id=None):
 
     if doc_id is None:
         docs = list(
-            Document.objects.filter(user=request.user).order_by("-created_at", "-pk")[
+            accessible_documents(request.user).order_by("-created_at", "-pk")[
                 : settings.GLOBAL_SUGGESTION_DOCS
             ]
         )
+        if mode == "cloud" and not cloud_allowed_for_documents(docs):
+            return Response({"outcome": "policy_denied", "detail": "Cloud generation is disabled."}, status=403)
         revisions = [f"{doc.pk}:{effective_revision(doc)}" for doc in docs]
         key = generation_key(
             user_id=user_id,
@@ -346,8 +379,11 @@ def document_generation(request, action, doc_id=None):
             return documents_still_current(request.user, docs)
 
     else:
-        doc = get_object_or_404(Document, pk=doc_id, user=request.user)
+        doc = get_object_or_404(accessible_documents(request.user), pk=doc_id)
         revision = effective_revision(doc)
+        docs = [doc]
+        if mode == "cloud" and not cloud_allowed_for_documents(docs):
+            return Response({"outcome": "policy_denied", "detail": "Cloud generation is disabled."}, status=403)
         input_chars = (
             settings.SUMMARY_INPUT_CHARS
             if action == "summary"
@@ -370,7 +406,22 @@ def document_generation(request, action, doc_id=None):
         def guard():
             return document_still_current(request.user, doc, revision)
 
-    response = generation_response(mode, prepare, action, deadline)
+    def authorized_input():
+        from django.db import connections
+        try:
+            if not guard():
+                raise generation.GenerationError("no_evidence")
+            return prepare()
+        finally:
+            connections["default"].close()
+    def cloud_permission(data):
+        from django.db import connections
+        try:
+            return guard() and cloud_allowed_for_documents(docs)
+        finally:
+            connections["default"].close()
+
+    response = generation_response(mode, authorized_input, action, deadline, cloud_permission)
     if response.status_code == 200:
         if not guard():
             return Response(
@@ -405,7 +456,7 @@ def suggest_questions_view(request, doc_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def download_document(request, filename):
-    doc = get_object_or_404(Document, user=request.user, file=filename)
+    doc = get_object_or_404(accessible_documents(request.user), file=filename)
     try:
         stream = doc.file.open("rb")
     except FileNotFoundError as exc:
@@ -424,11 +475,13 @@ def ingestion_job(request, doc_id, revision):
     from .tasks import dispatch_after_commit
 
     with transaction.atomic():
-        docs = Document.objects.filter(pk=doc_id, user=request.user, revision=revision)
+        docs = accessible_documents(request.user).filter(pk=doc_id, revision=revision)
         if request.method == "POST":
             docs = docs.select_for_update()
         doc = get_object_or_404(docs)
-        jobs = RevisionWork.objects.filter(document_id=doc.pk, revision=revision, owner_id=request.user.pk,
+        if request.method == "POST" and not can_edit_document(request.user, doc):
+            return Response(status=403)
+        jobs = RevisionWork.objects.filter(document_id=doc.pk, revision=revision, owner_id=doc.user_id,
                                           cleanup=False)
         if request.method == "POST":
             if not jobs.filter(state="failed", payload__isnull=False).update(

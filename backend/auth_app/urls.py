@@ -1,8 +1,11 @@
 from django.urls import path
-from . import views
+from . import oidc, team, views
 from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
+    path("workspaces/", team.teams, name="workspaces"),
+    path("company/start/", oidc.start, name="company-start"),
+    path("company/callback/", oidc.callback, name="company-callback"),
     path("session/login/", views.SessionLoginView.as_view(), name="session-login"),
     path("session/register/", views.SessionRegisterView.as_view(), name="session-register"),
     path("session/logout/", views.SessionLogoutView.as_view(), name="session-logout"),

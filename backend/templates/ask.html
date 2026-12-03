@@ -73,7 +73,7 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
 
     if (!data) return;
     renderAnswer(document.getElementById('answerText'), data.answer);
-    renderCitations(document.getElementById('sourcesList'), data.citations || data.sources);
+    renderCitations(document.getElementById('sourcesList'), data.citations || data.sources, data.report_url);
     document.getElementById('answerSection').classList.remove('d-none');
 });
 </script>

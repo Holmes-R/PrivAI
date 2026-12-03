@@ -398,3 +398,15 @@ completed. Restarting services preserved search, preview and job state, and
 cutover to a newly rebuilt vector server passed a search check. These are
 functional measurements on the local host; production throughput depends on
 the model, hardware and storage.
+
+### Company workspaces and sign-in
+
+Deploy the updated dependencies to web and worker processes. Back up SQL and stop old web writers before running `cd backend && python manage.py migrate` once per release. Existing files and conversations stay in each uploader's personal workspace. Vector collections retain their original names and revisions. Existing browser sessions, passwords and API JWTs continue to work.
+
+Under **Workspaces**, create a team, invite a viewer or editor, and privately deliver the single-use invitation code to the named person. They sign in with the invited email and paste the code into **Join workspace**. Owners manage roles, revocation and cloud policy. Viewers can read and ask questions. Editors can also upload, replace, retry and delete team documents. Choose the team in the document upload form, or submit its numeric `workspace` field to `POST /api/documents/`. Omitting it uses the personal workspace. Upload destinations are fixed for the life of a document.
+
+Team workspaces start with cloud generation disabled. Personal workspaces inherit the deployment's existing behavior until their owner disables cloud use. Cloud generation requires explicit selection, deployment permission, and permission from every workspace supplying input. A member's conversations remain private to that member. Reporting an answer shares the question, selected passage reference and reason with the uploader and current workspace owners through their review inbox. Global questions retain a question reference and source identifiers for reporting. Revocation takes effect on subsequent requests, including downloads, source links and history exports. Previously downloaded copies remain with their recipients.
+
+To enable company sign-in, register a confidential OpenID Connect web client with authorization code flow, PKCE S256, signed ID tokens and the scopes `openid email`. Configure the exact HTTPS `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI=https://your-host/auth/company/callback/`. Keep callback query strings out of proxy access logs. A first-time company user needs a verified email. An existing password user signs in, opens **Workspaces**, confirms their password and authenticates at the provider with the matching verified email. Subsequent sign-ins use the issuer and subject pair. Disabling the provider leaves password sign-in available to password accounts.
+
+For rollback after team use begins, take a fresh backup and stop writes. Restore the pre-release database, media and vector snapshots together with the matching previous release. Reversing the schema discards team memberships, identity links and reports. Review and reconcile post-release uploads and access changes before reopening the system.

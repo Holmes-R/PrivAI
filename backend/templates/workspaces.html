@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Workspaces</h1>
+<form method="post">{% csrf_token %}<label>New workspace <input name="name" maxlength="120" required></label><button name="action" value="create">Create</button></form>
+<form method="post">{% csrf_token %}<label>Invitation code <input name="token" required></label><button name="action" value="accept">Join workspace</button></form>
+{% if invitation %}<p>Share this single-use code privately with the invited person. It expires in seven days.</p><code>{{ invitation }}</code>{% endif %}
+{% if oidc and user.has_usable_password %}<form method="post" action="{% url 'company-start' %}">{% csrf_token %}<label>Confirm current password <input type="password" autocomplete="current-password" name="password" required></label><button>Link company sign-in</button></form>{% endif %}
+{% for membership in memberships %}
+<section class="card p-3 my-3"><h2>{{ membership.workspace.name }}</h2><p>Your role is {{ membership.role }}. Cloud generation is {{ membership.workspace.cloud_generation_allowed|yesno:"allowed by this workspace,disabled" }}.</p>
+{% if membership.role == "owner" %}
+<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><label><input type="checkbox" name="cloud" {% if membership.workspace.cloud_generation_allowed %}checked{% endif %}> Allow cloud generation</label> <button name="action" value="policy">Save policy</button></form>
+{% if not membership.workspace.is_personal %}<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><label>Invite email <input name="email" type="email" required></label><label>Role <select name="role"><option>viewer</option><option>editor</option></select></label><button name="action" value="invite">Create invitation</button></form>
+{% for member in membership.workspace.memberships.all %}<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><input type="hidden" name="member" value="{{ member.pk }}"><label>{{ member.user.email }} ({{ member.role }}) <select name="role"><option>viewer</option><option>editor</option><option>owner</option></select></label><button name="action" value="role">Change role</button><button name="action" value="remove">Revoke access</button></form>{% endfor %}
+{% endif %}{% endif %}</section>{% endfor %}
+<h2>Document review inbox</h2>
+{% for report in reports %}<article><h3>{{ report.document.title }} · revision {{ report.revision }}</h3><a href="{% url 'document-source' report.document_id report.chunk_id %}">Open reported passage</a><p>{{ report.question }}</p><p>{{ report.reason }}</p>
+{% if report.resolved %}Resolved{% else %}<form method="post" action="{% url 'resolve-report' report.pk %}">{% csrf_token %}<button>Mark resolved</button></form>{% endif %}</article>{% empty %}<p>No reports.</p>{% endfor %}
+{% endblock %}

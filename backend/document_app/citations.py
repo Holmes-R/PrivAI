@@ -61,6 +61,9 @@ def normalize_history_source(source, documents):
     else:
         status = "available"
 
+    if status == "removed":
+        return {"document_id": document_id, "revision": revision, "status": status}
+
     chunk_id = source.get("chunk_id")
     excerpt = source.get("excerpt") or source.get("text") or ""
     item = {

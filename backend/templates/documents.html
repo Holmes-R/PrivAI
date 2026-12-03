@@ -72,7 +72,9 @@
             <div class="modal-body">
                 <form id="uploadForm">
                     <div class="mb-3">
-                        <label class="form-label">Title</label>
+                        <label for="uploadWorkspace">Workspace</label>
+                    <select id="uploadWorkspace" class="form-select"><option value="">Personal workspace</option>{% for membership in teams %}<option value="{{ membership.workspace_id }}">{{ membership.workspace.name }}</option>{% endfor %}</select>
+                    <label class="form-label">Title</label>
                         <input type="text" class="form-control" id="docTitle" required>
                     </div>
                     <div class="mb-3">
@@ -199,7 +201,7 @@ function renderDocumentCard(doc) {
     state.title = doc.failure_reason || '';
     state.classList.add(stateClasses[stateName] || 'bg-warning');
 
-    if (stateName === 'failed' && doc.retryable) {
+    if (stateName === 'failed' && doc.retryable && doc.role !== 'viewer') {
         const retry = element('button', 'btn btn-outline-secondary btn-sm ms-1', 'Retry indexing');
         retry.type = 'button';
         retry.addEventListener('click', async () => {
@@ -212,7 +214,7 @@ function renderDocumentCard(doc) {
 
     const title = card.querySelector('.card-title');
     title.textContent = title.title = doc.title;
-    card.querySelector('p').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
+    card.querySelector('p').textContent = `${doc.workspace_name} · ${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
     card.querySelector('[data-replace]').addEventListener('click', () => openUpload(doc));
     card.querySelector('[data-preview]').addEventListener('click', () => previewDoc(doc.id));
     const ask = card.querySelector('[data-ask]');
@@ -223,6 +225,10 @@ function renderDocumentCard(doc) {
         ask.href = `/documents/${encodeURIComponent(doc.id)}/ask/`;
     }
     card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
+    if (doc.role === 'viewer') {
+        card.querySelector('[data-delete]').remove();
+        card.querySelector('[data-replace]').remove();
+    }
     return card;
 }
 
@@ -276,7 +282,7 @@ async function showAnswer(data) {
     const citations = data.citations || data.sources || [];
     if (citations.length) {
         document.getElementById('sourceCount').textContent = citations.length;
-        renderCitations(document.getElementById('sourceList'), citations);
+        renderCitations(document.getElementById('sourceList'), citations, data.report_url);
         sourcesDiv.classList.remove('d-none');
     } else {
         sourcesDiv.classList.add('d-none');
@@ -470,6 +476,8 @@ function openUpload(doc = null) {
     document.getElementById('uploadForm').reset();
     document.getElementById('uploadHeading').textContent = doc ? 'Replace document' : 'Upload document';
     document.getElementById('docTitle').value = doc?.title ?? '';
+    document.getElementById('uploadWorkspace').disabled = Boolean(doc);
+    document.getElementById('uploadWorkspace').value = doc?.workspace ?? '';
     document.getElementById('docType').value = doc?.file_type ?? 'pdf';
     validateFileType();
     bootstrap.Modal.getOrCreateInstance(document.getElementById('uploadModal')).show();
@@ -483,6 +491,7 @@ document.getElementById('uploadForm').addEventListener('submit', async (e) => {
     submitBtn.textContent = 'Uploading...';
 
     const formData = new FormData();
+    if (replacementId === null && document.getElementById('uploadWorkspace').value) formData.append('workspace', document.getElementById('uploadWorkspace').value);
     formData.append('title', document.getElementById('docTitle').value);
     formData.append('file_type', document.getElementById('docType').value);
     formData.append('file', document.getElementById('docFile').files[0]);

@@ -77,7 +77,7 @@ function citationMeta(source) {
     return parts.join(' · ');
 }
 
-function renderCitations(container, sources) {
+function renderCitations(container, sources, reportUrl) {
     const list = Array.isArray(sources) ? sources : [];
     if (list.length === 0) {
         container.replaceChildren(element('p', 'text-muted small mb-0', 'No source references were returned.'));
@@ -99,6 +99,18 @@ function renderCitations(container, sources) {
             const button = element('button', 'btn btn-sm btn-outline-primary rounded-pill', 'Open source');
             button.type = 'button';
             button.addEventListener('click', () => openSource(source.open_url));
+            card.append(button);
+        }
+        if (reportUrl && source.chunk_id) {
+            const button = element('button', 'btn btn-sm btn-outline-secondary', 'Report outdated answer');
+            button.type = 'button';
+            button.addEventListener('click', async () => {
+                const reason = window.prompt('What is outdated? Document reviewers will see this question and your reason.');
+                if (reason && await api.request(reportUrl, 'POST', {chunk_id: source.chunk_id, reason})) {
+                    button.disabled = true;
+                    button.textContent = 'Reported for review';
+                }
+            });
             card.append(button);
         }
         return card;

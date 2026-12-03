@@ -38,11 +38,20 @@ def submit(user, values, pk=None, *, force_reindex=False):
 
     values = values.copy()
     file = values.pop("file", None)
+    from auth_app.models import Workspace
+    from auth_app.workspaces import can_edit, personal_workspace
+    from rest_framework.exceptions import PermissionDenied
     if pk is None:
-        doc = Document(user=user)
+        ws_id = values.get("workspace_id")
+        workspace = Workspace.objects.filter(pk=ws_id).first() if ws_id else personal_workspace(user)
+        if not workspace or not can_edit(user, workspace):
+            raise PermissionDenied()
+        doc = Document(user=user, workspace=workspace)
     else:
         lock_document(pk)
-        doc = Document.objects.get(pk=pk, user=user)
+        doc = Document.objects.get(pk=pk)
+        if (not force_reindex and not can_edit(user, doc.workspace)) or values.get("workspace_id", doc.workspace_id) != doc.workspace_id:
+            raise PermissionDenied()
     doc.title = values.get("title", doc.title)
     for field in ("remote_id", "remote_url"):
         if field in values:
@@ -55,7 +64,7 @@ def submit(user, values, pk=None, *, force_reindex=False):
             doc.save()
             RevisionWork.objects.create(
                 document_id=doc.pk,
-                owner_id=user.pk,
+                owner_id=doc.user_id,
                 revision=0,
                 file_type=doc.file_type,
             )
@@ -99,7 +108,7 @@ def submit(user, values, pk=None, *, force_reindex=False):
     name = Path(file.name).name[-52:]
     job = RevisionWork.objects.create(
         document_id=doc.pk,
-        owner_id=user.pk,
+        owner_id=doc.user_id,
         revision=doc.revision,
         file_type=kind,
         payload=data,

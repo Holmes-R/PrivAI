@@ -15,6 +15,11 @@ class Document(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
+    workspace = models.ForeignKey(
+        "auth_app.Workspace",
+        on_delete=models.CASCADE,
+        related_name="documents",
+    )
     title = models.CharField(max_length=255)
     file = models.FileField(
         upload_to="documents/%Y/%m/%d/",
@@ -44,6 +49,12 @@ class Document(models.Model):
     chunk_count = models.PositiveIntegerField(null=True, blank=True)
     chunk_format = models.PositiveSmallIntegerField(default=0)
     failure_reason = models.CharField(max_length=96, blank=True)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.workspace_id:
+            from auth_app.workspaces import personal_workspace
+            self.workspace = personal_workspace(self.user)
+        return super().save(*args, **kwargs)
 
     class Meta:
         db_table = "documents"

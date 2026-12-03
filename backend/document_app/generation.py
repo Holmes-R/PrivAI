@@ -1,5 +1,6 @@
 """Policy gate, deadline and provider adapters for all Django generation actions."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -19,6 +20,7 @@ class GenerationInput:
     evidence: str
     sources: list = field(default_factory=list)
     history: str = ""
+    cloud_permission: Callable[[], bool] | None = None
 
 
 class GenerationError(Exception):
@@ -83,6 +85,8 @@ def cloud_generate(data, deadline):
     prompt = "\n\n".join((data.instruction, data.evidence, data.history))
     body = {"contents": [{"parts": [{"text": prompt}]}]}
     for attempt in range(2):
+        if data.cloud_permission and not data.cloud_permission():
+            raise GenerationError("policy_denied")
         try:
             response = requests.post(
                 url,
@@ -117,14 +121,8 @@ _pool = ThreadPoolExecutor(max_workers=2)
 _slots = BoundedSemaphore(2)
 
 
-def generate(mode, prepare, deadline, action="answer"):
-    if mode == "local":
-        provider = local_generate
-    elif mode == "cloud" and settings.ALLOW_CLOUD_GENERATION:
-        if not settings.GEMINI_MODEL or not settings.GEMINI_API_KEY:
-            raise GenerationError("provider_unavailable")
-        provider = cloud_generate
-    else:
+def generate(mode, prepare, deadline, action="answer", cloud_allowed=None):
+    if mode == "cloud" and not settings.ALLOW_CLOUD_GENERATION:
         raise GenerationError("policy_denied")
 
     def run():
@@ -133,6 +131,20 @@ def generate(mode, prepare, deadline, action="answer"):
         remaining(deadline)
         if not data.evidence.strip():
             raise GenerationError("no_evidence")
+
+        if mode == "local":
+            provider = local_generate
+        elif mode == "cloud" and settings.ALLOW_CLOUD_GENERATION:
+            if cloud_allowed is not None:
+                data.cloud_permission = lambda: cloud_allowed(data)
+                if not data.cloud_permission():
+                    raise GenerationError("policy_denied")
+            if not settings.GEMINI_MODEL or not settings.GEMINI_API_KEY:
+                raise GenerationError("provider_unavailable")
+            provider = cloud_generate
+        else:
+            raise GenerationError("policy_denied")
+
         started = monotonic()
         try:
             text = provider(data, deadline)

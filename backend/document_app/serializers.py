@@ -3,12 +3,23 @@ from django.http import Http404
 from django.urls import reverse
 from rest_framework import serializers
 
+from django.db.models import F
+
+from .access import accessible_documents
 from .lifecycle import submit
 from .models import Document
 from .state import document_state
 
 
 class DocumentSerializer(serializers.ModelSerializer):
+    workspace_name = serializers.CharField(source="workspace.name", read_only=True)
+    role = serializers.CharField(read_only=True)
+
+    @staticmethod
+    def authorized_queryset(user):
+        return accessible_documents(user).select_related("workspace").annotate(role=F("workspace__memberships__role"))
+
+    workspace = serializers.IntegerField(source="workspace_id", min_value=1, required=False)
     file_type = serializers.ChoiceField(choices=["pdf", "txt", "docx"])
     file = serializers.FileField(required=False, use_url=False)
 
@@ -49,6 +60,9 @@ class DocumentSerializer(serializers.ModelSerializer):
         model = Document
         fields = [
             "id",
+            "workspace",
+            "workspace_name",
+            "role",
             "title",
             "file_type",
             "file",
@@ -71,7 +85,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "job_total_chunks",
         ]
         read_only_fields = [
-            f for f in fields if f not in ("title", "file_type", "file")
+            f for f in fields if f not in ("title", "file_type", "file", "workspace")
         ]
 
     def validate(self, attrs):
@@ -88,8 +102,7 @@ class DocumentSerializer(serializers.ModelSerializer):
                 validated_data,
                 instance.pk if instance else None,
             )
-            doc.refresh_from_db()
-            return doc
+            return self.authorized_queryset(self.context["request"].user).get(pk=doc.pk)
         except DjangoValidationError as exc:
             raise serializers.ValidationError({"file": exc.messages}) from exc
         except Document.DoesNotExist as exc:

@@ -8,24 +8,12 @@ from itertools import pairwise
 from django.conf import settings
 from django.urls import reverse
 
+from .access import accessible_documents
 from .lifecycle import revision_key
-from .models import Document
 from .vector_store import get_embedding_model, get_user_collection
 
 EXCERPT_CHARS = 400
 _WORD = re.compile(r"[a-z0-9]+")
-
-
-def active_documents(user_id, document_id=None):
-    docs = Document.objects.filter(user_id=user_id, active_revision__isnull=False)
-    if document_id is not None:
-        docs = docs.filter(pk=document_id)
-    return {
-        pk: (revision, title)
-        for pk, revision, title in docs.values_list(
-            "pk", "active_revision", "title"
-        )
-    }
 
 
 def score_from_distance(distance, metric="cosine"):
@@ -153,6 +141,26 @@ def select_hits(hits, limit, *, min_score=None, margin=None, dedupe=True):
     return [hit for hit in hits if hit["score"] >= cutoff][:limit]
 
 
+def _query_store(store, query, fetch, active, metric, embedder):
+    legacy = [pk for pk, row in active.items() if row[0] == 0]
+    keys = [revision_key(pk, row[0]) for pk, row in active.items() if row[0]]
+    filters = []
+    if legacy:
+        filters.append({"document_id": {"$in": legacy}})
+    if keys:
+        filters.append({"revision_key": {"$in": keys}})
+    if not filters:
+        return []
+    where = filters[0] if len(filters) == 1 else {"$or": filters}
+    result = store.query(
+        query_embeddings=embedder.encode([query]).tolist(),
+        n_results=fetch,
+        where=where,
+        include=["documents", "metadatas", "distances"],
+    )
+    return build_hits(result, active, metric)
+
+
 def retrieve(
     user_id,
     query,
@@ -169,35 +177,40 @@ def retrieve(
     if not active:
         return []
     embedder = embedder or get_embedding_model()
-    store = store or get_user_collection(user_id)
-    metric = metric or collection_metric(store, settings.RETRIEVAL_METRIC)
-
-    legacy = [pk for pk, (revision, _) in active.items() if revision == 0]
-    keys = [revision_key(pk, revision) for pk, (revision, _) in active.items() if revision]
-    filters = []
-    if legacy:
-        filters.append({"document_id": {"$in": legacy}})
-    if keys:
-        filters.append({"revision_key": {"$in": keys}})
-    if not filters:
-        return []
-    where = filters[0] if len(filters) == 1 else {"$or": filters}
-
     # Fetch extra candidates so dedupe and the cutoff do not starve the result.
     fetch = max(limit, min(50, limit * max(1, settings.RETRIEVAL_FETCH_MULTIPLIER)))
-    result = store.query(
-        query_embeddings=embedder.encode([query]).tolist(),
-        n_results=fetch,
-        where=where,
-        include=["documents", "metadatas", "distances"],
-    )
-    hits = build_hits(result, active, metric)
+    hits = []
+
+    if store is not None:
+        store_metric = metric or collection_metric(store, settings.RETRIEVAL_METRIC)
+        hits.extend(
+            _query_store(store, query, fetch, active, store_metric, embedder)
+        )
+    else:
+        # Documents keep their creator's collection. Group authorized documents
+        # by creator so a shared workspace can search several collections
+        # without ever querying a workspace the user cannot see.
+        groups = {}
+        for document_id, row in active.items():
+            owner_id = row[2] if len(row) > 2 and row[2] is not None else user_id
+            groups.setdefault(owner_id, {})[document_id] = row
+        for owner_id, group_active in groups.items():
+            owner_store = get_user_collection(owner_id)
+            store_metric = metric or collection_metric(
+                owner_store, settings.RETRIEVAL_METRIC
+            )
+            hits.extend(
+                _query_store(
+                    owner_store, query, fetch, group_active, store_metric, embedder
+                )
+            )
+
     return select_hits(hits, limit, min_score=min_score, margin=margin, dedupe=dedupe)
 
 
-def still_active(hits, user_id):
+def still_active(hits, user):
     ids = [hit["document_id"] for hit in hits if hit.get("document_id")]
-    rows = Document.objects.filter(user_id=user_id, pk__in=ids)
+    rows = accessible_documents(user).filter(pk__in=ids)
     current = dict(rows.values_list("pk", "active_revision"))
     return [
         hit

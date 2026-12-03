@@ -218,18 +218,30 @@ class LifecycleTests(DocumentAPIFixture):
 class LegacyMigrationTests(TransactionTestCase):
     def test_existing_file_and_unversioned_chunks(self):
         previous = ("document_app", "0001_initial")
-        latest = ("document_app", "0005_document_text")
+        latest = ("document_app", "0007_require_workspace")
         executor = MigrationExecutor(connection)
+        leaves = executor.loader.graph.leaf_nodes()
         executor.migrate([previous])
-        self.addCleanup(lambda: MigrationExecutor(connection).migrate([latest]))
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(leaves))
         apps = executor.loader.project_state([previous]).apps
         user = get_user_model().objects.create(email="legacy@example.test")
         filename = "documents/legacy.txt"
         old = apps.get_model("document_app", "Document").objects.create(
             user_id=user.pk, file=filename, file_type="txt", title="Legacy inventory"
         )
+        other = get_user_model().objects.create(email="other-legacy@example.test")
+        other_doc = apps.get_model("document_app", "Document").objects.create(
+            user_id=other.pk, title="Legacy inventory", file_type="txt")
+        from feedback_app.models import ChatHistory
+        history = ChatHistory.objects.create(document_id=old.pk, user_id=user.pk, question="Sample?", answer="Sample.")
         MigrationExecutor(connection).migrate([latest])
+        self.assertEqual(ChatHistory.objects.get(pk=history.pk).user_id, user.pk)
+        from document_app.access import accessible_documents
+        self.assertEqual(list(accessible_documents(other).values_list("pk", flat=True)), [other_doc.pk])
+        self.assertEqual(list(accessible_documents(user).values_list("pk", flat=True)), [old.pk])
         doc = Document.objects.get(pk=old.pk)
+        self.assertTrue(doc.workspace.is_personal)
+        self.assertEqual(list(doc.workspace.memberships.values_list("user_id", "role")), [(user.pk, "owner")])
         self.assertEqual(
             (doc.revision, doc.active_revision, doc.file.name), (0, 0, filename)
         )

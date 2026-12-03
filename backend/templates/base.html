@@ -24,6 +24,7 @@
                 </ul>
                 <ul class="navbar-nav" id="authNav">
                     {% if user.is_authenticated %}
+                    <li><a class="nav-link" href="{% url 'workspaces' %}">Workspaces</a></li>
                     <li><button class="nav-link" type="button" id="logoutBtn">Logout</button></li>
                     {% else %}
                     <li><a class="nav-link" href="/login/">Login</a></li>

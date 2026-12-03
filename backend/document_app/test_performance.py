@@ -282,7 +282,7 @@ class GenerationCacheTests(DocumentAPIFixture):
     def test_cached_result_is_not_returned_after_visibility_changes(self):
         self.client.post(self.summary_url, {}, format="json")
         self.assertEqual(self.fake_llm.call_count, 1)
-        Document.objects.filter(pk=self.alice_doc.pk).update(user=self.bob)
+        Document.objects.filter(pk=self.alice_doc.pk).update(workspace=self.bob_doc.workspace)
         denied = self.client.post(self.summary_url, {}, format="json")
         self.assertEqual(denied.status_code, 404)
         self.client.force_authenticate(self.bob)

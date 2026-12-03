@@ -10,13 +10,13 @@ from .generation import GenerationInput
 from .retrieval import retrieve, still_active
 
 
-def question_input(user_id, question, n_results, active, history):
+def question_input(user, question, n_results, active, history):
     sources = []
     excerpts = []
-    hits = retrieve(user_id, question, n_results, active)
+    hits = retrieve(user.pk, question, n_results, active)
     # This function runs in the generation pool, outside Django's request cleanup.
     try:
-        hits = still_active(hits, user_id)
+        hits = still_active(hits, user)
     finally:
         connections["default"].close()
     for hit in hits:
