@@ -283,6 +283,9 @@ if not 30 <= SHAREPOINT_ACL_SECONDS <= 300:
     raise ImproperlyConfigured("SHAREPOINT_ACL_SECONDS must be between 30 and 300.")
 
 SEARCH_MODE = os.getenv("SEARCH_MODE", "vector")
+LEXICAL_MIN_RANK = env_float("LEXICAL_MIN_RANK", 0.03)
+if not 0 < LEXICAL_MIN_RANK <= 1:
+    raise ImproperlyConfigured("LEXICAL_MIN_RANK must be above zero and at most one.")
 if SEARCH_MODE not in {"vector", "lexical", "hybrid"}:
     raise ImproperlyConfigured("SEARCH_MODE must be vector, lexical or hybrid.")
 if SEARCH_MODE != "vector" and DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":

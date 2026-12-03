@@ -151,6 +151,7 @@ DOCUMENTS = [
                 "The purchase order number is PO-2026-0042.",
                 "Payment terms are Net 45 days from a valid invoice.",
                 "Invoices must reference the purchase order number.",
+                "The audit record number is 83740162.",
             ],
             [
                 "Renewal",
@@ -267,6 +268,8 @@ PILOT_QUESTIONS = [
      "evidence": [("vendor_contract.pdf", "PO-2026-0042")]},
     {"id": "pilot_exact_contract", "category": "exact_identifier", "question": "Open Kestrel-7",
      "evidence": [("vendor_contract.pdf", "Kestrel-7")]},
+    {"id": "pilot_numeric_audit", "category": "exact_identifier", "question": "Find audit record 83740162",
+     "evidence": [("vendor_contract.pdf", "83740162")]},
     {"id": "pilot_refund", "category": "natural_language", "question": "When may a customer ask for a refund?",
      "evidence": [("refund_policy.txt", "30 days")]},
     {"id": "pilot_approval", "category": "natural_language", "question": "Who approves an expensive trip?",
