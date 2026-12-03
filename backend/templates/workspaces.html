@@ -9,6 +9,13 @@
 <section class="card p-3 my-3"><h2>{{ membership.workspace.name }}</h2><p>Your role is {{ membership.role }}. Cloud generation is {{ membership.workspace.cloud_generation_allowed|yesno:"allowed by this workspace,disabled" }}.</p>
 {% if membership.role == "owner" %}
 <form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><label><input type="checkbox" name="cloud" {% if membership.workspace.cloud_generation_allowed %}checked{% endif %}> Allow cloud generation</label> <button name="action" value="policy">Save policy</button></form>
+{% if sharepoint_drive and not membership.workspace.is_personal %}
+<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}">
+{% with library=membership.workspace.sharepoint %}
+{% if library %}<p>SharePoint sync is {{ library.state }}. Last successful sync: {{ library.last_success|default:"Pending" }}. {{ library.error }}</p>
+<button name="action" value="sharepoint-retry">Retry SharePoint sync</button>
+{% else %}<p>Import the deployment-selected SharePoint library ({{ sharepoint_drive }}).</p>
+<button name="action" value="sharepoint-connect">Connect selected library</button>{% endif %}{% endwith %}</form>{% endif %}
 {% if not membership.workspace.is_personal %}<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><label>Invite email <input name="email" type="email" required></label><label>Role <select name="role"><option>viewer</option><option>editor</option></select></label><button name="action" value="invite">Create invitation</button></form>
 {% for member in membership.workspace.memberships.all %}<form method="post">{% csrf_token %}<input type="hidden" name="workspace" value="{{ membership.workspace_id }}"><input type="hidden" name="member" value="{{ member.pk }}"><label>{{ member.user.email }} ({{ member.role }}) <select name="role"><option>viewer</option><option>editor</option><option>owner</option></select></label><button name="action" value="role">Change role</button><button name="action" value="remove">Revoke access</button></form>{% endfor %}
 {% endif %}{% endif %}</section>{% endfor %}

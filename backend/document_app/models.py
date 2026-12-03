@@ -20,6 +20,7 @@ class Document(models.Model):
         on_delete=models.CASCADE,
         related_name="documents",
     )
+    sharepoint_item = models.OneToOneField("SharePointItem", null=True, blank=True, on_delete=models.CASCADE, related_name="document")
     title = models.CharField(max_length=255)
     file = models.FileField(
         upload_to="documents/%Y/%m/%d/",
@@ -115,3 +116,38 @@ class RevisionWork(models.Model):
                 fields=["document_id", "revision"], name="one_work_per_doc_revision"
             )
         ]
+
+
+class SharePointLibrary(models.Model):
+    workspace = models.OneToOneField("auth_app.Workspace", on_delete=models.CASCADE, related_name="sharepoint")
+    administrator = models.ForeignKey(User, on_delete=models.CASCADE)
+    tenant_id = models.UUIDField()
+    drive_id = models.CharField(max_length=255, unique=True)
+    cursor = models.TextField(blank=True)
+    scan = models.UUIDField(null=True)
+    last_success = models.DateTimeField(null=True)
+    next_run = models.DateTimeField(default=timezone.now)
+    claim = models.UUIDField(null=True)
+    state = models.CharField(max_length=16, default="queued")
+    error = models.CharField(max_length=100, blank=True)
+
+
+class SharePointItem(models.Model):
+    library = models.ForeignKey(SharePointLibrary, related_name="items", on_delete=models.CASCADE)
+    item_id = models.CharField(max_length=255)
+    parent_id = models.CharField(max_length=255, blank=True)
+    etag = models.CharField(max_length=512)
+    local_revision = models.PositiveIntegerField(default=0)
+    seen = models.UUIDField(null=True)
+    acl_checked = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["library", "item_id"], name="one_sharepoint_item")]
+
+
+class SharePointGrant(models.Model):
+    item = models.ForeignKey(SharePointItem, related_name="grants", on_delete=models.CASCADE)
+    object_id = models.UUIDField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["item", "object_id"], name="one_sharepoint_reader")]

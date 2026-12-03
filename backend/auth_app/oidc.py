@@ -1,6 +1,7 @@
 """Session-bound authorization code flow for one operator-configured issuer."""
 
 import secrets
+from uuid import UUID
 
 from authlib.integrations.django_client import OAuth
 from django.conf import settings
@@ -124,9 +125,14 @@ def callback(request):
                     )
                 else:
                     user = UserProfile.objects.create_user(email=email)
-                OIDCIdentity.objects.create(
+                identity = OIDCIdentity.objects.create(
                     issuer=settings.OIDC_ISSUER, subject=subject, user=user
                 )
+            tenant = settings.SHAREPOINT_TENANT_ID
+            if tenant and claims["iss"] == f"https://login.microsoftonline.com/{tenant}/v2.0":
+                oid = UUID(claims["oid"]) if claims.get("tid") == tenant and claims.get("oid") else None
+                identity.entra_oid = oid
+                identity.save(update_fields=["entra_oid"])
             if not user.is_active:
                 raise ValueError
             personal_workspace(user)

@@ -218,7 +218,7 @@ class LifecycleTests(DocumentAPIFixture):
 class LegacyMigrationTests(TransactionTestCase):
     def test_existing_file_and_unversioned_chunks(self):
         previous = ("document_app", "0001_initial")
-        latest = ("document_app", "0007_require_workspace")
+        latest = ("document_app", "0008_sharepointitem_document_sharepoint_item_and_more")
         executor = MigrationExecutor(connection)
         leaves = executor.loader.graph.leaf_nodes()
         executor.migrate([previous])

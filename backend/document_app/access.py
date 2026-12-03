@@ -3,19 +3,37 @@
 from __future__ import annotations
 
 
-from auth_app.models import Workspace
+from datetime import timedelta
+from django.conf import settings
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
+from auth_app.models import OIDCIdentity, Workspace
 from auth_app.workspaces import (
     can_edit,
     effective_cloud_allowed,
     role_for,
 )
 
-from .models import Document
+from .models import Document, SharePointGrant
 
 
 def accessible_documents(user):
     """Every document in a workspace where the user currently has a role."""
-    return Document.objects.filter(workspace__memberships__user=user)
+    tenant = settings.SHAREPOINT_TENANT_ID
+    issuer = f"https://login.microsoftonline.com/{tenant}/v2.0"
+    docs = Document.objects.filter(workspace__memberships__user=user)
+    if not tenant or settings.OIDC_ISSUER != issuer:
+        return docs.filter(sharepoint_item__isnull=True)
+    principals = OIDCIdentity.objects.filter(user=user, issuer=issuer, entra_oid__isnull=False)
+    grants = SharePointGrant.objects.filter(
+        item_id=OuterRef("sharepoint_item_id"), object_id__in=principals.values("entra_oid"),
+        item__acl_checked__gte=timezone.now() - timedelta(seconds=settings.SHAREPOINT_ACL_SECONDS),
+        item__library__tenant_id=tenant,
+        item__library__drive_id=settings.SHAREPOINT_DRIVE_ID,
+        item__library__workspace_id=OuterRef("workspace_id"),
+        item__local_revision=OuterRef("active_revision"),
+    )
+    return docs.filter(Q(sharepoint_item__isnull=True) | Exists(grants))
 
 
 def accessible_document(user, pk):
@@ -23,7 +41,7 @@ def accessible_document(user, pk):
 
 
 def can_edit_document(user, doc) -> bool:
-    return can_edit(user, doc.workspace)
+    return not doc.sharepoint_item_id and can_edit(user, doc.workspace)
 
 
 def document_role(user, doc) -> str | None:

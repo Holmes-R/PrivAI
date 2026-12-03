@@ -26,6 +26,8 @@ class DocumentSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         # Never issue a public/presigned object-store URL for a private file.
         data = super().to_representation(instance)
+        if instance.sharepoint_item_id:
+            data["role"] = "viewer"
         if instance.file:
             path = reverse("document-download", args=[instance.file.name])
             data["file"] = self.context["request"].build_absolute_uri(path)

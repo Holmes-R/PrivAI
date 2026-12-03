@@ -17,6 +17,9 @@ class MetricsMiddleware:
         status = 500
         try:
             response = self.get_response(request)
+            if request.path.startswith(("/api/", "/media/", "/documents/", "/auth/workspaces/")):
+                from django.utils.cache import add_never_cache_headers
+                add_never_cache_headers(response)
             status = getattr(response, "status_code", 500)
             return response
         finally:

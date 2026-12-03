@@ -153,6 +153,7 @@ class OIDCIdentity(models.Model):
 
     issuer = models.CharField(max_length=255)
     subject = models.CharField(max_length=255)
+    entra_oid = models.UUIDField(null=True, editable=False)
     user = models.ForeignKey(
         UserProfile, on_delete=models.CASCADE, related_name="oidc_identities"
     )

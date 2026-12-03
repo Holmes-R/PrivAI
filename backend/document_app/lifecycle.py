@@ -33,7 +33,7 @@ def lock_document(pk):
 
 
 @transaction.atomic
-def submit(user, values, pk=None, *, force_reindex=False):
+def submit(user, values, pk=None, *, force_reindex=False, sharepoint_item=None):
     from .tasks import dispatch_after_commit, queue_cleanup
 
     values = values.copy()
@@ -46,10 +46,12 @@ def submit(user, values, pk=None, *, force_reindex=False):
         workspace = Workspace.objects.filter(pk=ws_id).first() if ws_id else personal_workspace(user)
         if not workspace or not can_edit(user, workspace):
             raise PermissionDenied()
-        doc = Document(user=user, workspace=workspace)
+        doc = Document(user=user, workspace=workspace, sharepoint_item=sharepoint_item)
     else:
         lock_document(pk)
         doc = Document.objects.get(pk=pk)
+        if doc.sharepoint_item_id and not force_reindex and doc.sharepoint_item != sharepoint_item:
+            raise PermissionDenied()
         if (not force_reindex and not can_edit(user, doc.workspace)) or values.get("workspace_id", doc.workspace_id) != doc.workspace_id:
             raise PermissionDenied()
     doc.title = values.get("title", doc.title)
@@ -100,6 +102,9 @@ def submit(user, values, pk=None, *, force_reindex=False):
     doc.ingestion_status = "processing"
     doc.failure_reason = ""
     doc.save()
+    if doc.sharepoint_item_id:
+        from .models import SharePointItem
+        SharePointItem.objects.filter(pk=doc.sharepoint_item_id).update(local_revision=doc.revision)
     # Keep the previous active revision readable until the new one is published.
     jobs = RevisionWork.objects.filter(document_id=doc.pk, cleanup=False)
     if doc.active_revision is not None:

@@ -30,6 +30,7 @@ class AdminDocumentForm(forms.ModelForm):
 class DocumentAdmin(admin.ModelAdmin):
     form = AdminDocumentForm
     readonly_fields = (
+        "sharepoint_item",
         "revision",
         "content_hash",
         "active_revision",
@@ -37,6 +38,10 @@ class DocumentAdmin(admin.ModelAdmin):
         "chunk_count",
         "failure_reason",
     )
+
+    def get_queryset(self, request):
+        # Imported files are managed by sync and served through the ACL-aware API.
+        return super().get_queryset(request).filter(sharepoint_item__isnull=True)
 
     def get_readonly_fields(self, request, obj=None):
         return self.readonly_fields + (("user", "workspace") if obj else ())

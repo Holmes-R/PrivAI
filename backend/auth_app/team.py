@@ -50,7 +50,12 @@ def teams(request):
                     request.user, team
                 ):
                     raise PermissionDenied
-                if action == "invite":
+                if action in ("sharepoint-connect", "sharepoint-retry"):
+                    if not request.user.is_staff:
+                        raise PermissionDenied
+                    from document_app.sharepoint import configure_library
+                    configure_library(team, request.user, retry=action == "sharepoint-retry")
+                elif action == "invite":
                     form = InvitationCreateSerializer(data=params)
                     if not form.is_valid():
                         raise ValueError("Choose a valid email and role.")
@@ -91,5 +96,6 @@ def teams(request):
                 "history", "document", "global_question"
             ),
             "oidc": settings.OIDC_ISSUER,
+            "sharepoint_drive": settings.SHAREPOINT_DRIVE_ID if request.user.is_staff else "",
         },
     )

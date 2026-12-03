@@ -2,7 +2,8 @@ name: privai
 x-app: &app
   build: .
   env_file: .env
-  environment:
+  environment: &app-env
+    SHAREPOINT_CLIENT_SECRET: ""
     DATABASE_URL: postgresql://privai:${POSTGRES_PASSWORD:?set a URL-safe POSTGRES_PASSWORD}@sql:5432/privai
     CELERY_BROKER_URL: redis://broker:6379/0
     CHROMA_HOST: vectors
@@ -74,6 +75,16 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+    restart: unless-stopped
+  sharepoint:
+    <<: *app
+    profiles: [sharepoint]
+    environment:
+      <<: *app-env
+      SHAREPOINT_CLIENT_SECRET: ${SHAREPOINT_CLIENT_SECRET:-}
+    command: [python, backend/manage.py, sync_sharepoint, --watch]
+    depends_on:
+      release: {condition: service_completed_successfully}
     restart: unless-stopped
   dispatcher:
     <<: *app

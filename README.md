@@ -410,3 +410,7 @@ Team workspaces start with cloud generation disabled. Personal workspaces inheri
 To enable company sign-in, register a confidential OpenID Connect web client with authorization code flow, PKCE S256, signed ID tokens and the scopes `openid email`. Configure the exact HTTPS `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI=https://your-host/auth/company/callback/`. Keep callback query strings out of proxy access logs. A first-time company user needs a verified email. An existing password user signs in, opens **Workspaces**, confirms their password and authenticates at the provider with the matching verified email. Subsequent sign-ins use the issuer and subject pair. Disabling the provider leaves password sign-in available to password accounts.
 
 For rollback after team use begins, take a fresh backup and stop writes. Restore the pre-release database, media and vector snapshots together with the matching previous release. Reversing the schema discards team memberships, identity links and reports. Review and reconcile post-release uploads and access changes before reopening the system.
+
+### SharePoint document library
+
+A workspace administrator can import one selected library and apply expiring source grants to its documents, citations and generated responses. See [SharePoint setup, access rules and recovery](docs/sharepoint.md).

@@ -271,3 +271,13 @@ OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "")
 OIDC_CLIENT_ID = os.environ.get("OIDC_CLIENT_ID", "")
 OIDC_CLIENT_SECRET = os.environ.get("OIDC_CLIENT_SECRET", "")
 OIDC_REDIRECT_URI = os.environ.get("OIDC_REDIRECT_URI", "")
+
+# Server-side credentials for a single selected SharePoint library.
+SHAREPOINT_TENANT_ID = os.getenv("SHAREPOINT_TENANT_ID", "").lower()
+SHAREPOINT_CLIENT_ID = os.getenv("SHAREPOINT_CLIENT_ID", "")
+SHAREPOINT_CLIENT_SECRET = os.getenv("SHAREPOINT_CLIENT_SECRET", "")
+SHAREPOINT_DRIVE_ID = os.getenv("SHAREPOINT_DRIVE_ID", "")
+SHAREPOINT_HOST = os.getenv("SHAREPOINT_HOST", "").lower()
+SHAREPOINT_ACL_SECONDS = env_int("SHAREPOINT_ACL_SECONDS", 300)
+if not 30 <= SHAREPOINT_ACL_SECONDS <= 300:
+    raise ImproperlyConfigured("SHAREPOINT_ACL_SECONDS must be between 30 and 300.")

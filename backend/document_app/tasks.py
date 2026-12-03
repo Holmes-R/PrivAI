@@ -131,3 +131,17 @@ def recover(limit=100):
     )
     for pk in list(ids):
         dispatch(pk)
+
+
+def retry_revision(doc, jobs):
+    """Requeue the current failed ingestion under the caller's document lock."""
+    if not jobs.filter(state="failed", payload__isnull=False).update(
+        attempts=0, state="queued", claim_token=None, lease_until=None, started_at=None, finished_at=None,
+        completed_chunks=0, total_chunks=0, publish_after=timezone.now()
+    ):
+        return False
+    doc.ingestion_status = "processing"
+    doc.failure_reason = ""
+    doc.save(update_fields=["ingestion_status", "failure_reason"])
+    dispatch_after_commit(jobs.values_list("pk", flat=True).get())
+    return True

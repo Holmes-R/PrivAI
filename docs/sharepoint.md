@@ -1,0 +1,28 @@
+# Import one SharePoint document library
+
+A staff administrator who owns a company workspace can connect the library selected by the deployment operator. Existing local uploads keep their original access rules. Imported PDF, DOCX and TXT files are read-only in PrivAI.
+
+## Configure the tenant and library
+
+1. In the Microsoft Entra tenant that hosts the library, register a dedicated confidential application for sync. Consent to the Microsoft Graph **application** permission `Lists.SelectedOperations.Selected`. Using a separate provisioning identity, grant the sync application the **read** role on the selected library via `POST /sites/{site-id}/lists/{list-id}/permissions`. Record the library's drive ID. Keep provisioning privileges separate from the runtime registration. [Microsoft's selected permission model](https://learn.microsoft.com/en-us/graph/permissions-selected-overview)
+2. Configure PrivAI company sign-in with the tenant-specific v2 issuer. Set `SHAREPOINT_TENANT_ID`, `SHAREPOINT_CLIENT_ID`, `SHAREPOINT_DRIVE_ID` and the exact tenant download hostname in `SHAREPOINT_HOST` (for example, `contoso.sharepoint.com`). Supply `SHAREPOINT_CLIENT_SECRET` to the sync process from the deployment's secret store. The forms accept no credentials. Keep HTTP wire/debug logging disabled. This implementation targets public Microsoft Graph and HTTPS tenant SharePoint downloads.
+3. Run `cd backend && python manage.py migrate` once. Start the existing ingestion worker and dispatcher. With Compose use `docker compose --profile sharepoint up -d`; on another host run `python backend/manage.py sync_sharepoint --watch` as a separate supervised process with the same SQL database, broker and ingestion configuration. One invocation without `--watch` processes one due page. Fresh installs need no SharePoint configuration for local documents.
+4. In **Workspaces**, select **Connect selected library** under the destination company workspace. Only one workspace can bind the configured drive. Members sign in again using company sign-in to populate the verified Entra object ID on their identity. Password sign-in alone cannot establish this mapping.
+
+## Access and permission freshness
+
+The maximum local age of a successful permission observation is **300 seconds**. To shorten it, set `SHAREPOINT_ACL_SECONDS` to 30–300 consistently on every process. The worker checks unchanged items after half the configured window, in oldest-first batches of 20. Large libraries or Graph outages can cause temporary unavailability. SQL enforces expiry on reads independently of the worker. Measure the window from the permission state observable at Graph. Microsoft-side propagation time is outside PrivAI's control.
+
+Access requires current workspace membership, a verified tenant-specific Entra object ID, and an effective direct user permission with a recognized read, write or owner role from Graph. PrivAI recognizes these grants on the item or inherited from its ancestors. Groups, sharing links, invitations, expiring grants and ambiguous identities confer no local access. If Graph returns only part of the permission collection to the read-only application, readers without an established direct grant remain excluded. Validate a pilot reader against the actual tenant before rollout. [Graph permission visibility](https://learn.microsoft.com/en-us/graph/api/driveitem-list-permissions?view=graph-rest-1.0)
+
+List, preview, download, search, Q&A, source links, conversation history, exports and generation caches use the same SQL authorization filter. Approved content becomes available after its intended ingestion revision publishes. Workspace cloud policy also applies. Copies a user previously downloaded remain in their possession.
+
+## Recovery, verification and rollback
+
+The worker records each imported item by library and immutable item ID. It stores the parent, remote eTag, submitted local revision and grant snapshot. A page checkpoint advances only after all its durable writes. Replaying committed items reuses their document and revision. SQL ingestion jobs continue through the existing broker recovery path. When Graph expires a cursor, sync starts a full enumeration and removes unseen items after its final page. Remote deletions enter the existing file and vector cleanup path. [Graph delta protocol](https://learn.microsoft.com/en-us/graph/api/driveitem-delta?view=graph-rest-1.0)
+
+**Workspaces** shows sync state, a safe error message and the last completed delta cycle. Successful sync means the ingestion jobs are durable; publication can still be in progress. The worker retries failed pages after 30 seconds and can reclaim an interrupted run after five minutes. **Retry SharePoint sync** preserves the checkpoint and requeues current failed ingestion jobs. A newly authorized staff owner can take over using the same action.
+
+Before enabling the connector, back up SQL, media and vectors together. To disable access immediately, remove the selected drive configuration from all web processes and restart them, stop the sync process, and revoke the library's application grant in Microsoft Graph. For a release rollback, restore matching pre-connector snapshots while writers are stopped and reconcile later local uploads. Reversing the source metadata migration against retained imports would discard their ACL boundary.
+
+From `backend/`, run `python manage.py test document_app.test_sharepoint` for the mocked Graph and real temporary Chroma checks. For tenant acceptance, grant a test user direct read access to a synthetic file, sync it, edit it and open its new citation. Then remove the user's grant and repeat the citation and cached-summary requests after the configured window.
