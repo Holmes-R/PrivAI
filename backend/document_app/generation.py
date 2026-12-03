@@ -10,6 +10,8 @@ from urllib.parse import quote
 import requests
 from django.conf import settings
 
+from .metrics import observe_provider
+
 
 @dataclass
 class GenerationInput:
@@ -115,7 +117,7 @@ _pool = ThreadPoolExecutor(max_workers=2)
 _slots = BoundedSemaphore(2)
 
 
-def generate(mode, prepare, deadline):
+def generate(mode, prepare, deadline, action="answer"):
     if mode == "local":
         provider = local_generate
     elif mode == "cloud" and settings.ALLOW_CLOUD_GENERATION:
@@ -131,7 +133,19 @@ def generate(mode, prepare, deadline):
         remaining(deadline)
         if not data.evidence.strip():
             raise GenerationError("no_evidence")
-        text = provider(data, deadline)
+        started = monotonic()
+        try:
+            text = provider(data, deadline)
+        except GenerationError as exc:
+            observe_provider(mode, action, exc.outcome, monotonic() - started)
+            raise
+        except TimeoutError:
+            observe_provider(mode, action, "timeout", monotonic() - started)
+            raise
+        except Exception:
+            observe_provider(mode, action, "provider_unavailable", monotonic() - started)
+            raise
+        observe_provider(mode, action, "success", monotonic() - started)
         remaining(deadline)
         if not text or not text.strip():
             raise GenerationError("provider_unavailable")

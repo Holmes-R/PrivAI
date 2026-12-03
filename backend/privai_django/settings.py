@@ -114,6 +114,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'document_app.middleware.MetricsMiddleware',
 ]
 
 ROOT_URLCONF = 'privai_django.urls'
@@ -243,6 +244,19 @@ RETRIEVAL_METRIC = os.getenv("RETRIEVAL_METRIC", "cosine")
 RETRIEVAL_MIN_SCORE = env_float("RETRIEVAL_MIN_SCORE", 0.1)
 RETRIEVAL_SCORE_MARGIN = env_float("RETRIEVAL_SCORE_MARGIN", 0.25)
 RETRIEVAL_FETCH_MULTIPLIER = env_int("RETRIEVAL_FETCH_MULTIPLIER", 3)
+
+# Library and chat pagination. Views add a deterministic ``-pk`` tie-breaker.
+API_PAGE_SIZE = env_int("API_PAGE_SIZE", 20)
+API_PAGE_SIZE_MAX = env_int("API_PAGE_SIZE_MAX", 100)
+
+# Generated answers depend on the revision and on the effective provider
+# configuration. Cached entries expire, and a revision change uses a new key.
+GENERATION_CACHE_SECONDS = env_int("GENERATION_CACHE_SECONDS", 3600)
+SUMMARY_INPUT_CHARS = env_int("SUMMARY_INPUT_CHARS", 8000)
+SUGGESTION_INPUT_CHARS = env_int("SUGGESTION_INPUT_CHARS", 6000)
+GLOBAL_SUGGESTION_INPUT_CHARS = env_int("GLOBAL_SUGGESTION_INPUT_CHARS", 1500)
+GLOBAL_SUGGESTION_DOCS = env_int("GLOBAL_SUGGESTION_DOCS", 8)
+
 if RETRIEVAL_METRIC not in {"cosine", "l2"}:
     raise ImproperlyConfigured("RETRIEVAL_METRIC must be 'cosine' or 'l2'.")
 if env_bool("REQUIRE_SHARED_BUCKET", False) and not os.getenv("AWS_STORAGE_BUCKET_NAME"):

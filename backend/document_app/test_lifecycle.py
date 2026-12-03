@@ -5,21 +5,19 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
-from django.test import TransactionTestCase
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import close_old_connections, connections
-from django.test import override_settings
+from django.db import close_old_connections, connection, connections
+from django.db.migrations.executor import MigrationExecutor
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 from docx import Document as WordDocument
 
-from .tasks import execute
-from django.utils import timezone
 from . import lifecycle
 from .models import Document, RevisionWork
+from .tasks import execute
 from .test_support import DocumentAPIFixture, FakeEmbeddingModel
 
 
@@ -220,7 +218,7 @@ class LifecycleTests(DocumentAPIFixture):
 class LegacyMigrationTests(TransactionTestCase):
     def test_existing_file_and_unversioned_chunks(self):
         previous = ("document_app", "0001_initial")
-        latest = ("document_app", "0004_document_chunk_format")
+        latest = ("document_app", "0005_document_text")
         executor = MigrationExecutor(connection)
         executor.migrate([previous])
         self.addCleanup(lambda: MigrationExecutor(connection).migrate([latest]))
@@ -238,8 +236,9 @@ class LegacyMigrationTests(TransactionTestCase):
         self.assertEqual(
             RevisionWork.objects.get(document_id=doc.pk).filename, filename
         )
-        from rest_framework.test import APIClient
         from tempfile import TemporaryDirectory
+
+        from rest_framework.test import APIClient
 
         client = APIClient()
         client.force_authenticate(get_user_model().objects.get(pk=user.pk))

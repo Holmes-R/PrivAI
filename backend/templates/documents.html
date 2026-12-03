@@ -56,6 +56,12 @@
     </div>
 </div>
 
+<div class="d-flex justify-content-center align-items-center gap-3 mb-5 d-none" id="documentsPager">
+    <button class="btn btn-outline-secondary rounded-pill px-3" id="prevPageBtn" type="button">Previous</button>
+    <small class="text-muted" id="pageInfo"></small>
+    <button class="btn btn-outline-secondary rounded-pill px-3" id="nextPageBtn" type="button">Next</button>
+</div>
+
 <div class="modal fade" id="uploadModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -162,50 +168,91 @@ let deleteTargetId = null;
 let currentPreviewId = null;
 
 let refreshList;
-async function loadDocuments() {
+let documentsPage = 1;
+let documentsNext = null;
+let documentsPrevious = null;
+
+const stateLabels = {
+    ready: 'Ready',
+    empty: 'No indexed text',
+    processing: 'Processing',
+    failed: 'Indexing failed',
+};
+const stateClasses = {
+    ready: 'bg-success',
+    empty: 'bg-secondary',
+    processing: 'bg-warning',
+    failed: 'bg-danger',
+};
+
+function renderDocumentCard(doc) {
+    const card = document.getElementById('documentCard').content.cloneNode(true);
+    const state = card.querySelector('[data-state]');
+    const stateName = doc.state || doc.ingestion_status;
+    state.textContent = stateLabels[stateName] || stateName;
+    if (doc.active_revision !== null && doc.active_revision !== doc.revision) {
+        state.textContent += ` · serving revision ${doc.active_revision}`;
+    }
+    if (stateName === 'processing' && doc.job_total_chunks) {
+        state.textContent += ` · ${doc.job_completed_chunks}/${doc.job_total_chunks}`;
+    }
+    state.title = doc.failure_reason || '';
+    state.classList.add(stateClasses[stateName] || 'bg-warning');
+
+    if (stateName === 'failed' && doc.retryable) {
+        const retry = element('button', 'btn btn-outline-secondary btn-sm ms-1', 'Retry indexing');
+        retry.type = 'button';
+        retry.addEventListener('click', async () => {
+            retry.disabled = true;
+            await api.request(`/api/documents/${doc.id}/jobs/${doc.revision}/`, 'POST');
+            loadDocuments(documentsPage);
+        });
+        state.after(retry);
+    }
+
+    const title = card.querySelector('.card-title');
+    title.textContent = title.title = doc.title;
+    card.querySelector('p').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
+    card.querySelector('[data-replace]').addEventListener('click', () => openUpload(doc));
+    card.querySelector('[data-preview]').addEventListener('click', () => previewDoc(doc.id));
+    const ask = card.querySelector('[data-ask]');
+    if (doc.active_revision === null) {
+        ask.classList.add('disabled');
+        ask.setAttribute('aria-disabled', 'true');
+    } else {
+        ask.href = `/documents/${encodeURIComponent(doc.id)}/ask/`;
+    }
+    card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
+    return card;
+}
+
+function updateDocumentsPager(data) {
+    const pager = document.getElementById('documentsPager');
+    const hasPages = data.count > (data.results || []).length || documentsPage > 1;
+    pager.classList.toggle('d-none', !hasPages);
+    document.getElementById('prevPageBtn').disabled = !documentsPrevious;
+    document.getElementById('nextPageBtn').disabled = !documentsNext;
+    document.getElementById('pageInfo').textContent = `Page ${documentsPage} · ${data.count} document${data.count === 1 ? '' : 's'}`;
+}
+
+async function loadDocuments(page = documentsPage) {
     clearTimeout(refreshList);
-    const docs = await api.request('/api/documents/');
+    const data = await api.request(`/api/documents/?page=${encodeURIComponent(page)}`);
     const container = document.getElementById('documentsList');
-    if (!docs) return;
+    if (!data) return;
+    documentsPage = page;
+    documentsNext = data.next;
+    documentsPrevious = data.previous;
+    const docs = data.results || [];
+    updateDocumentsPager(data);
     if (!docs.length) {
         container.textContent = 'No documents yet. Upload your first document!';
         return;
     }
-    container.replaceChildren(...docs.map(doc => {
-        const card = document.getElementById('documentCard').content.cloneNode(true);
-        const state = card.querySelector('[data-state]');
-        state.textContent = {ready: 'Ready', legacy: 'Legacy index', processing: 'Processing', failed: 'Indexing failed'}[doc.ingestion_status];
-        if (doc.active_revision !== null && doc.active_revision !== doc.revision) {
-            state.textContent += ` · serving revision ${doc.active_revision}`;
-        }
-        state.title = doc.failure_reason;
-        if (doc.ingestion_status === 'processing' || doc.ingestion_status === 'failed') {
-            const jobUrl = `/api/documents/${doc.id}/jobs/${doc.revision}/`;
-            if (doc.ingestion_status === 'processing') {
-                api.request(jobUrl).then(job => {
-                    if (job) state.textContent += ` · ${job.state} ${job.completed_chunks}/${job.total_chunks}`;
-                });
-            } else {
-                const retry = element('button', 'btn btn-outline-secondary btn-sm', 'Retry indexing');
-                retry.addEventListener('click', async () => {
-                    retry.disabled = true;
-                    await api.request(jobUrl, 'POST');
-                    loadDocuments();
-                });
-                state.after(retry);
-            }
-        }
-        state.classList.add(doc.ingestion_status === 'ready' ? 'bg-success' : 'bg-warning');
-        const title = card.querySelector('.card-title');
-        title.textContent = title.title = doc.title;
-        card.querySelector('p').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
-        card.querySelector('[data-replace]').addEventListener('click', () => openUpload(doc));
-        card.querySelector('[data-preview]').addEventListener('click', () => previewDoc(doc.id));
-        card.querySelector('[data-ask]').href = `/documents/${encodeURIComponent(doc.id)}/ask/`;
-        card.querySelector('[data-delete]').addEventListener('click', () => confirmDelete(doc.id, doc.title));
-        return card;
-    }));
-    if (docs.some(doc => doc.ingestion_status === "processing")) refreshList = setTimeout(loadDocuments, 3000);
+    container.replaceChildren(...docs.map(renderDocumentCard));
+    if (docs.some(doc => doc.state === 'processing')) {
+        refreshList = setTimeout(() => loadDocuments(documentsPage), 3000);
+    }
 }
 
 async function loadSuggestedQuestions() {
@@ -286,23 +333,37 @@ let summaryCache = {};
 
 async function previewDoc(docId) {
     currentPreviewId = docId;
+    const title = document.getElementById('previewTitle');
+    const meta = document.getElementById('previewMeta');
+    const content = document.getElementById('previewContent');
+    const summaryBtn = document.getElementById('summarizeBtn');
+    title.textContent = 'Loading...';
+    meta.textContent = '';
+    content.textContent = '';
+    summaryBtn.disabled = true;
+    summaryBtn.textContent = 'Summarize';
+    new bootstrap.Modal(document.getElementById('previewModal')).show();
+
     const data = await api.request(`/api/documents/${docId}/preview/`);
-    if (!data) return;
-    document.getElementById('previewTitle').textContent = data.title;
-    document.getElementById('previewMeta').textContent = [
+    if (!data) {
+        title.textContent = 'Preview unavailable';
+        meta.textContent = 'The document is still processing, failed to index, or has no readable file.';
+        return;
+    }
+    title.textContent = data.title;
+    meta.textContent = [
         data.file_type.toUpperCase(), `${data.word_count} words`,
         data.chunk_count === null ? 'Legacy index' : `${data.chunk_count} chunks indexed`,
-        data.ingestion_status,
+        stateLabels[data.state] || data.state,
     ].join(' · ');
-    document.getElementById('previewContent').textContent = data.content;
+    content.textContent = data.content;
     document.getElementById('previewSummary').classList.add('d-none');
     if (summaryCache[docId]) {
         document.getElementById('previewSummaryText').textContent = summaryCache[docId];
         document.getElementById('previewSummary').classList.remove('d-none');
     }
-    document.getElementById('summarizeBtn').disabled = false;
-    document.getElementById('summarizeBtn').textContent = 'Summarize';
-    new bootstrap.Modal(document.getElementById('previewModal')).show();
+    summaryBtn.disabled = data.active_revision === null;
+    summaryBtn.textContent = 'Summarize';
 }
 
 async function summarizeDoc() {
@@ -333,8 +394,15 @@ document.getElementById('confirmDeleteBtn').addEventListener('click', async () =
     const result = await api.request(`/api/documents/${deleteTargetId}/`, 'DELETE');
     if (result) {
         bootstrap.Modal.getInstance(document.getElementById('deleteModal')).hide();
-        loadDocuments();
+        loadDocuments(documentsPage);
     }
+});
+
+document.getElementById('prevPageBtn').addEventListener('click', () => {
+    if (documentsPrevious) loadDocuments(documentsPage - 1);
+});
+document.getElementById('nextPageBtn').addEventListener('click', () => {
+    if (documentsNext) loadDocuments(documentsPage + 1);
 });
 
 function validateFileType() {
@@ -430,7 +498,7 @@ document.getElementById('uploadForm').addEventListener('submit', async (e) => {
         else showAlert('Document uploaded.', 'success');
         bootstrap.Modal.getInstance(document.getElementById('uploadModal')).hide();
         document.getElementById('uploadForm').reset();
-        loadDocuments();
+        loadDocuments(1);
     }
 });
 

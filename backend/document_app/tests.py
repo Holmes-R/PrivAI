@@ -1,6 +1,6 @@
 from django.urls import reverse
-
 from feedback_app.models import ChatHistory
+
 from .test_support import DocumentAPIFixture
 
 
@@ -8,7 +8,9 @@ class DocumentIsolationTests(DocumentAPIFixture):
     def test_list_detail_and_preview(self):
         listing = self.client.get(reverse("document-list-create"))
         self.assertEqual(listing.status_code, 200)
-        self.assertEqual([row["id"] for row in listing.data], [self.alice_doc.pk])
+        self.assertEqual(
+            [row["id"] for row in listing.data["results"]], [self.alice_doc.pk]
+        )
         detail = self.client.get(reverse("document-detail", args=[self.alice_doc.pk]))
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.data["id"], self.alice_doc.pk)
@@ -58,9 +60,10 @@ class DocumentIsolationTests(DocumentAPIFixture):
             response = self.client.get(url, params)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
-                [row["document"] for row in response.data], [self.alice_doc.pk]
+                [row["document"] for row in response.data["results"]],
+                [self.alice_doc.pk],
             )
             self.assertNotContains(response, "Violet")
         foreign = self.client.get(url, {"document_id": self.bob_doc.pk})
         self.assertEqual(foreign.status_code, 200)
-        self.assertEqual(foreign.data, [])
+        self.assertEqual(foreign.data["results"], [])

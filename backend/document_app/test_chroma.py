@@ -3,8 +3,8 @@ from unittest.mock import patch
 from django.test import override_settings, tag
 from django.urls import reverse
 
-from .models import Document, RevisionWork
 from . import vector_store
+from .models import Document, RevisionWork
 from .test_support import DocumentAPIFixture
 
 
@@ -46,7 +46,7 @@ class ChromaIsolationTests(DocumentAPIFixture):
             self.assertNotContains(answer, other)
             history = self.client.get(reverse("chat-history"))
             self.assertEqual(history.status_code, 200)
-            stored = history.data[0]["sources"]
+            stored = history.data["results"][0]["sources"]
             self.assertEqual(
                 [(s["document_id"], s["chunk_id"]) for s in stored],
                 [(s["document_id"], s["chunk_id"]) for s in answer.data["sources"]],

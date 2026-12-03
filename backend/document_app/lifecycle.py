@@ -12,7 +12,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from .chunking import CHUNK_FORMAT, chunk_blocks
-from .models import Document, RevisionWork
+from .models import Document, DocumentText, RevisionWork
 from .uploads import read_upload, upload_blocks
 from .vector_store import get_embedding_model, get_user_collection
 
@@ -192,6 +192,7 @@ def process(job_id, token):
     data = bytes(job.payload)
     model = get_embedding_model()
     blocks = upload_blocks(data, job.file_type)
+    extracted_text = "\n\n".join(block.text for block in blocks).strip()
     max_tokens = getattr(model, "max_seq_length", None) or settings.EMBEDDING_MAX_TOKENS
     chunks = chunk_blocks(
         blocks,
@@ -248,6 +249,14 @@ def process(job_id, token):
             failure_reason="",
             chunk_format=CHUNK_FORMAT,
         )
+        DocumentText.objects.update_or_create(
+            document_id=job.document_id,
+            revision=job.revision,
+            defaults={
+                "text": extracted_text,
+                "word_count": len(extracted_text.split()),
+            },
+        )
         RevisionWork.objects.filter(pk=job.pk).update(filename=actual)
         queue_cleanup(
             RevisionWork.objects.filter(document_id=job.document_id).exclude(pk=job.pk)
@@ -265,6 +274,9 @@ def cleanup_one(pk, token):
         default_storage.delete(work.filename)
         if work.revision:
             default_storage.delete(work.filename + ".part")
+    DocumentText.objects.filter(
+        document_id=work.document_id, revision=work.revision
+    ).delete()
     get_user_collection(work.owner_id).delete(where=vector_filter(work))
     work.delete()
 

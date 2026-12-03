@@ -9,6 +9,7 @@
                 <div>
                     <h5 class="mb-0 fw-bold" id="docTitle"><i class="bi bi-file-earmark-text text-primary me-2"></i>Loading...</h5>
                     <small class="text-muted" id="docMeta"></small>
+                    <div id="docState" class="mt-1"></div>
                 </div>
             </div>
             <button class="btn btn-outline-primary rounded-pill px-3 shadow-sm" id="exportChatBtn" title="Export chat history">
@@ -36,6 +37,12 @@
 
         <div id="chatHistory"><p class="text-muted text-center small py-3">Loading history...</p></div>
 
+        <div class="text-center mb-4">
+            <button class="btn btn-outline-secondary btn-sm rounded-pill d-none" id="loadOlderBtn" type="button">
+                Load older messages
+            </button>
+        </div>
+
         <div id="emptyState" class="d-none text-center py-5">
             <i class="bi bi-chat-dots display-4 text-muted"></i>
             <p class="text-muted mt-2">No questions asked yet. Try one of the suggestions above!</p>
@@ -54,12 +61,62 @@ document.getElementById('exportChatBtn').addEventListener('click', exportChat);
 
 const DOC_ID = {{ doc_id }};
 let chatHistory = [];
+let docSearchable = false;
 
 async function loadDocInfo() {
     const doc = await api.request(`/api/documents/${DOC_ID}/`);
     if (!doc) return;
     document.getElementById('docTitle').textContent = doc.title;
     document.getElementById('docMeta').textContent = `${doc.file_type.toUpperCase()} · ${new Date(doc.created_at).toLocaleDateString()}`;
+    renderDocState(doc);
+}
+
+function renderDocState(doc) {
+    const container = document.getElementById('docState');
+    container.replaceChildren();
+    const labels = {
+        ready: 'Ready',
+        empty: 'No indexed text',
+        processing: 'Processing',
+        failed: 'Indexing failed',
+    };
+    const classes = {
+        ready: 'bg-success',
+        empty: 'bg-secondary',
+        processing: 'bg-warning',
+        failed: 'bg-danger',
+    };
+    const state = doc.state || doc.ingestion_status;
+    const badge = element('span', `badge rounded-pill ${classes[state] || 'bg-warning'}`, labels[state] || state);
+    container.append(badge);
+    if (state === 'processing' && doc.job_total_chunks) {
+        container.append(element('small', 'text-muted ms-2', `${doc.job_completed_chunks}/${doc.job_total_chunks} chunks`));
+    }
+    if (state === 'failed') {
+        container.append(element('small', 'text-muted ms-2', doc.failure_reason || 'This revision could not be indexed.'));
+        if (doc.retryable) {
+            const retry = element('button', 'btn btn-sm btn-outline-secondary ms-2', 'Retry indexing');
+            retry.type = 'button';
+            retry.addEventListener('click', async () => {
+                retry.disabled = true;
+                await api.request(`/api/documents/${DOC_ID}/jobs/${doc.revision}/`, 'POST');
+                loadDocInfo();
+            });
+            container.append(retry);
+        }
+    }
+    const askInput = document.getElementById('question');
+    const askButton = document.getElementById('askForm').querySelector('button[type="submit"]');
+    docSearchable = doc.active_revision !== null;
+    if (!docSearchable) {
+        askInput.disabled = true;
+        askButton.disabled = true;
+        askInput.placeholder = 'This document is not searchable yet.';
+    } else {
+        askInput.disabled = false;
+        askButton.disabled = false;
+        askInput.placeholder = 'Message PrivAI...';
+    }
 }
 
 async function loadSuggestedQuestions() {
@@ -75,13 +132,49 @@ function askSuggested(question) {
     document.getElementById('askForm').requestSubmit();
 }
 
-async function loadHistory() {
-    const history = await api.request(`/api/history/chat/?document_id=${DOC_ID}`);
+let historyNext = null;
+
+function historyPageRows(page) {
+    if (Array.isArray(page)) return page;
+    return page && Array.isArray(page.results) ? page.results : [];
+}
+
+function historyPageUrl(url) {
+    if (!url) return null;
+    try {
+        const parsed = new URL(url, window.location.origin);
+        return parsed.pathname + parsed.search;
+    } catch {
+        return url;
+    }
+}
+
+function renderHistory() {
     const container = document.getElementById('chatHistory');
-    if (!history) return;
-    document.getElementById('emptyState').classList.toggle('d-none', history.length !== 0);
-    chatHistory = history;
-    container.replaceChildren(...history.slice().reverse().map(conversationEntry));
+    document.getElementById('emptyState').classList.toggle('d-none', chatHistory.length !== 0);
+    document.getElementById('loadOlderBtn').classList.toggle('d-none', !historyNext);
+    container.replaceChildren(...chatHistory.map(conversationEntry));
+}
+
+async function loadHistory() {
+    const page = await api.request(`/api/history/chat/?document_id=${DOC_ID}`);
+    if (!page) return;
+    chatHistory = historyPageRows(page);
+    historyNext = Array.isArray(page) ? null : historyPageUrl(page.next);
+    renderHistory();
+}
+
+async function loadOlderHistory() {
+    if (!historyNext) return;
+    const button = document.getElementById('loadOlderBtn');
+    button.disabled = true;
+    const page = await api.request(historyNext);
+    if (page) {
+        chatHistory.push(...historyPageRows(page));
+        historyNext = Array.isArray(page) ? null : historyPageUrl(page.next);
+        renderHistory();
+    }
+    button.disabled = false;
 }
 
 function conversationEntry(entry) {
@@ -97,14 +190,27 @@ function conversationEntry(entry) {
     return card;
 }
 
+async function fetchAllHistory() {
+    const rows = [];
+    let url = `/api/history/chat/?document_id=${DOC_ID}`;
+    while (url) {
+        const page = await api.request(url);
+        if (!page) break;
+        rows.push(...historyPageRows(page));
+        url = Array.isArray(page) ? null : historyPageUrl(page.next);
+    }
+    return rows;
+}
+
 async function exportChat() {
-    if (chatHistory.length === 0) {
+    const rows = await fetchAllHistory();
+    if (rows.length === 0) {
         showAlert('No chat history to export.', 'warning');
         return;
     }
     const docTitle = document.getElementById('docTitle').textContent.trim();
     let md = `# Q&A: ${docTitle}\n\n`;
-    chatHistory.forEach(h => {
+    rows.slice().reverse().forEach(h => {
         md += `## Q: ${h.question}\n\n${h.answer}\n\n`;
         if (h.sources && h.sources.length) {
             md += `*Sources:*\n`;
@@ -152,11 +258,11 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
 
     document.getElementById('loadingSpinner').classList.add('d-none');
     
-    // Re-enable inputs
-    askInput.disabled = false;
-    submitBtn.disabled = false;
+    // Re-enable inputs only when the active revision is searchable.
+    askInput.disabled = !docSearchable;
+    submitBtn.disabled = !docSearchable;
     document.querySelectorAll('.suggest-btn').forEach(btn => btn.disabled = false);
-    askInput.focus();
+    if (docSearchable) askInput.focus();
 
     if (data) {
         askInput.value = '';
@@ -167,14 +273,18 @@ document.getElementById('askForm').addEventListener('submit', async (e) => {
             sources: data.citations || data.sources || [],
             created_at: new Date().toISOString()
         };
-        chatHistory.push(entry);
+        chatHistory.unshift(entry);
         container.prepend(conversationEntry(entry));
+        document.getElementById('emptyState').classList.add('d-none');
     }
 });
 
 loadDocInfo();
-document.getElementById('askForm').querySelector('button').disabled = true;
-loadHistory().finally(() => { document.getElementById('askForm').querySelector('button').disabled = false; });
+document.getElementById('askForm').querySelector('button[type="submit"]').disabled = true;
+loadHistory().finally(() => {
+    if (docSearchable) document.getElementById('askForm').querySelector('button[type="submit"]').disabled = false;
+});
+document.getElementById('loadOlderBtn').addEventListener('click', loadOlderHistory);
 document.getElementById('suggestBtn').addEventListener('click', async event => {
     const button = event.currentTarget;
     button.disabled = true;

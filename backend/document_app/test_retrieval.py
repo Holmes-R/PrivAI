@@ -413,7 +413,7 @@ class HistoryCompatibilityTests(DocumentAPIFixture):
         )
         response = self.client.get(reverse("chat-history"))
         self.assertEqual(response.status_code, 200)
-        sources = response.data[0]["sources"]
+        sources = response.data["results"][0]["sources"]
         self.assertEqual(
             [source["status"] for source in sources],
             ["available", "superseded", "removed", "available"],

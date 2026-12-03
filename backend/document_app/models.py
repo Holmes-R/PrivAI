@@ -1,5 +1,5 @@
-from django.db import models
 from django.conf import settings
+from django.db import models
 from django.utils import timezone
 
 User = settings.AUTH_USER_MODEL
@@ -53,11 +53,35 @@ class Document(models.Model):
         return f"{self.title} ({self.get_file_type_display()})"
 
 
+class DocumentText(models.Model):
+    """Extracted text reused by preview and generation for one revision."""
+
+    document = models.ForeignKey(
+        Document, on_delete=models.CASCADE, related_name="extracted_texts"
+    )
+    revision = models.PositiveIntegerField()
+    text = models.TextField()
+    word_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "document_texts"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["document", "revision"], name="one_text_per_doc_revision"
+            )
+        ]
+
+    def __str__(self):
+        return f"text for document {self.document_id} revision {self.revision}"
+
+
 class RevisionWork(models.Model):
     # Deliberately independent of both parent rows for post-delete cleanup.
     owner_id = models.BigIntegerField()
     document_id = models.BigIntegerField()
     revision = models.PositiveIntegerField()
+    created_at = models.DateTimeField(default=timezone.now)
     filename = models.CharField(max_length=255, blank=True)
     file_type = models.CharField(max_length=10)
     # Durable input until the file and vectors have been published.

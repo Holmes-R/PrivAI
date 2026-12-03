@@ -16,10 +16,15 @@ from rest_framework.response import Response
 
 from . import generation, rag
 from .citations import validate_citations
+from .generation_cache import generation_key, get_generation, set_generation
+from .metrics import record_generation
 from .models import Document
+from .pagination import StablePageNumberPagination
+from .queries import with_job_state
 from .retrieval import active_documents, retrieve, still_active
 from .serializers import DocumentSerializer
-from .utils import extract_text_from_file
+from .state import document_state
+from .text_cache import effective_revision, ensure_document_text, ensure_document_texts
 from .vector_store import get_user_collection
 
 
@@ -27,9 +32,12 @@ class DocumentListCreateView(generics.ListCreateAPIView):
     serializer_class = DocumentSerializer
     permission_classes = [permissions.IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
+    pagination_class = StablePageNumberPagination
 
     def get_queryset(self):
-        return Document.objects.filter(user=self.request.user).order_by("-created_at")
+        return with_job_state(
+            Document.objects.filter(user=self.request.user)
+        ).order_by("-created_at", "-pk")
 
     def perform_create(self, serializer):
         serializer.save()
@@ -40,7 +48,7 @@ class DocumentDetailView(generics.RetrieveUpdateDestroyAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Document.objects.filter(user=self.request.user)
+        return with_job_state(Document.objects.filter(user=self.request.user))
 
 
 @api_view(["POST"])
@@ -87,14 +95,37 @@ ERRORS = {
 }
 
 
+def document_still_current(user, doc, revision):
+    """Re-check ownership and the readable revision after any cache lookup."""
+    current = (
+        Document.objects.filter(pk=doc.pk, user=user)
+        .only("pk", "active_revision", "revision")
+        .first()
+    )
+    return current is not None and effective_revision(current) == revision
+
+
+def documents_still_current(user, docs):
+    ids = [doc.pk for doc in docs]
+    current = {
+        row.pk: effective_revision(row)
+        for row in Document.objects.filter(pk__in=ids, user=user).only(
+            "pk", "active_revision", "revision"
+        )
+    }
+    return all(current.get(doc.pk) == effective_revision(doc) for doc in docs)
+
+
 def generation_response(mode, prepare, action, deadline):
     try:
-        text, sources = generation.generate(mode, prepare, deadline)
+        text, sources = generation.generate(mode, prepare, deadline, action=action)
     except generation.GenerationError as exc:
+        record_generation(action, mode, exc.outcome)
         status, detail = ERRORS[exc.outcome]
         return Response(
             {"outcome": exc.outcome, "detail": detail, "mode": mode}, status=status
         )
+    record_generation(action, mode, "success")
     data = {"outcome": "success", "mode": mode}
     if action == "answer":
         data.update(
@@ -186,23 +217,25 @@ def preview_document(request, doc_id):
     ):
         raise Http404
     if not doc.file:
-        return Response({"error": "no file"}, status=400)
+        return Response(
+            {"error": "no file", "state": document_state(doc)}, status=400
+        )
 
+    revision = effective_revision(doc)
     try:
-        text = extract_text_from_file(doc.file, doc.file_type)
-        if not Document.objects.filter(
-            pk=doc.pk, user=request.user, active_revision=doc.active_revision
-        ).exists():
+        text, word_count = ensure_document_text(doc, revision)
+        if not document_still_current(request.user, doc, revision):
             raise Http404
         return Response(
             {
                 "title": doc.title,
                 "file_type": doc.file_type,
                 "content": text[:5000],
-                "word_count": len(text.split()),
+                "word_count": word_count,
                 "chunk_count": doc.chunk_count,
                 "indexed": bool(doc.chunk_count)
                 or (doc.active_revision == 0 and doc.chunk_count is None),
+                "state": document_state(doc),
                 "ingestion_status": doc.ingestion_status,
                 "active_revision": doc.active_revision,
                 "revision": doc.revision,
@@ -282,19 +315,73 @@ def document_generation(request, action, doc_id=None):
     deadline = monotonic() + settings.GENERATION_TIMEOUT_SECONDS
     serializer = ModeSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
+    mode = serializer.validated_data["mode"]
+    user_id = request.user.pk
+
     if doc_id is None:
         docs = list(
             Document.objects.filter(user=request.user).order_by("-created_at", "-pk")[
-                :8
+                : settings.GLOBAL_SUGGESTION_DOCS
             ]
         )
-        prepare = partial(rag.global_suggestions_input, docs)
+        revisions = [f"{doc.pk}:{effective_revision(doc)}" for doc in docs]
+        key = generation_key(
+            user_id=user_id,
+            action="global",
+            mode=mode,
+            revisions=revisions,
+            extra={
+                "input_chars": settings.GLOBAL_SUGGESTION_INPUT_CHARS,
+                "titles": [doc.title for doc in docs],
+            },
+        )
+        cached = get_generation(key)
+        if cached is not None and documents_still_current(request.user, docs):
+            record_generation("global", mode, "cache_hit")
+            return Response(cached)
+        texts = ensure_document_texts(docs)
+        prepare = partial(rag.global_suggestions_input, docs, texts)
+
+        def guard():
+            return documents_still_current(request.user, docs)
+
     else:
         doc = get_object_or_404(Document, pk=doc_id, user=request.user)
-        prepare = partial(rag.document_input, doc, action)
-    return generation_response(
-        serializer.validated_data["mode"], prepare, action, deadline
-    )
+        revision = effective_revision(doc)
+        input_chars = (
+            settings.SUMMARY_INPUT_CHARS
+            if action == "summary"
+            else settings.SUGGESTION_INPUT_CHARS
+        )
+        key = generation_key(
+            user_id=user_id,
+            action=action,
+            mode=mode,
+            revisions=[f"{doc.pk}:{revision}"],
+            extra={"input_chars": input_chars},
+        )
+        cached = get_generation(key)
+        if cached is not None and document_still_current(request.user, doc, revision):
+            record_generation(action, mode, "cache_hit")
+            return Response(cached)
+        text, _ = ensure_document_text(doc, revision)
+        prepare = partial(rag.document_input, doc, action, text)
+
+        def guard():
+            return document_still_current(request.user, doc, revision)
+
+    response = generation_response(mode, prepare, action, deadline)
+    if response.status_code == 200:
+        if not guard():
+            return Response(
+                {
+                    "outcome": "no_evidence",
+                    "detail": "The document changed. Try again.",
+                },
+                status=409,
+            )
+        set_generation(key, response.data)
+    return response
 
 
 @api_view(["POST"])

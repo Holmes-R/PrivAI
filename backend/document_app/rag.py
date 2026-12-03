@@ -2,12 +2,12 @@
 
 import re
 
+from django.conf import settings
 from django.db import connections
 
 from .citations import compact_citation
 from .generation import GenerationInput
 from .retrieval import retrieve, still_active
-from .utils import extract_text_from_file
 
 
 def question_input(user_id, question, n_results, active, history):
@@ -51,24 +51,26 @@ def question_input(user_id, question, n_results, active, history):
     )
 
 
-def document_input(doc, action):
-    text = extract_text_from_file(doc.file, doc.file_type) if doc.file else ""
+def document_input(doc, action, text):
     if action == "summary":
         return GenerationInput(
-            "Summarize the document in 3–5 concise bullet points.", text[:8000]
+            "Summarize the document in 3–5 concise bullet points.",
+            text[: settings.SUMMARY_INPUT_CHARS],
         )
     return GenerationInput(
-        "Suggest four specific questions, one per line.", text[:6000]
+        "Suggest four specific questions, one per line.",
+        text[: settings.SUGGESTION_INPUT_CHARS],
     )
 
 
-def global_suggestions_input(docs):
+def global_suggestions_input(docs, texts):
     samples = []
     for doc in docs:
-        if doc.file:
-            text = extract_text_from_file(doc.file, doc.file_type)[:1500]
-            if text.strip():
-                samples.append(f"{doc.title}\n{text}")
+        text = texts.get(doc.pk, "")
+        if text.strip():
+            samples.append(
+                f"{doc.title}\n{text[: settings.GLOBAL_SUGGESTION_INPUT_CHARS]}"
+            )
     return GenerationInput(
         "Suggest six questions across the documents, one per line.",
         "\n\n".join(samples),

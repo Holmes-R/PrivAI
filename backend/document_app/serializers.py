@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from .lifecycle import submit
 from .models import Document
+from .state import document_state
 
 
 class DocumentSerializer(serializers.ModelSerializer):
@@ -20,9 +21,29 @@ class DocumentSerializer(serializers.ModelSerializer):
         return data
 
     job_url = serializers.SerializerMethodField()
+    state = serializers.SerializerMethodField()
+    retryable = serializers.SerializerMethodField()
+    job_state = serializers.SerializerMethodField()
+    job_completed_chunks = serializers.SerializerMethodField()
+    job_total_chunks = serializers.SerializerMethodField()
 
     def get_job_url(self, obj):
         return reverse("ingestion-job", args=[obj.pk, obj.revision])
+
+    def get_state(self, obj):
+        return document_state(obj)
+
+    def get_retryable(self, obj):
+        return bool(getattr(obj, "job_retryable", False))
+
+    def get_job_state(self, obj):
+        return getattr(obj, "job_state", None)
+
+    def get_job_completed_chunks(self, obj):
+        return getattr(obj, "job_completed_chunks", None) or 0
+
+    def get_job_total_chunks(self, obj):
+        return getattr(obj, "job_total_chunks", None) or 0
 
     class Meta:
         model = Document
@@ -43,6 +64,11 @@ class DocumentSerializer(serializers.ModelSerializer):
             "chunk_count",
             "chunk_format",
             "job_url",
+            "state",
+            "retryable",
+            "job_state",
+            "job_completed_chunks",
+            "job_total_chunks",
         ]
         read_only_fields = [
             f for f in fields if f not in ("title", "file_type", "file")
