@@ -260,3 +260,23 @@ QUESTIONS = [
         "marker": None,
     },
 ]
+
+# Synthetic company pilot patterns. Each marker is checked in the named source.
+PILOT_QUESTIONS = [
+    {"id": "pilot_exact_po", "category": "exact_identifier", "question": "Find PO-2026-0042",
+     "evidence": [("vendor_contract.pdf", "PO-2026-0042")]},
+    {"id": "pilot_exact_contract", "category": "exact_identifier", "question": "Open Kestrel-7",
+     "evidence": [("vendor_contract.pdf", "Kestrel-7")]},
+    {"id": "pilot_refund", "category": "natural_language", "question": "When may a customer ask for a refund?",
+     "evidence": [("refund_policy.txt", "30 days")]},
+    {"id": "pilot_approval", "category": "natural_language", "question": "Who approves an expensive trip?",
+     "evidence": [("travel_handbook.docx", "director approval")]},
+    {"id": "pilot_cross_policy", "category": "cross_document",
+     "question": "Compare the refund deadline with the vendor renewal notice period",
+     "evidence": [("refund_policy.txt", "30 days"), ("vendor_contract.pdf", "60 days")]},
+    {"id": "pilot_cross_finance", "category": "cross_document",
+     "question": "Which purchase order and travel approval rule apply?",
+     "evidence": [("vendor_contract.pdf", "PO-2026-0042"), ("travel_handbook.docx", "director approval")]},
+    {"id": "pilot_unknown", "category": "unanswerable", "question": "What is the office parking capacity?",
+     "evidence": []},
+]

@@ -173,12 +173,18 @@ def retrieve(
     min_score=None,
     margin=None,
     dedupe=True,
+    mode=None,
 ):
     if not active:
         return []
-    embedder = embedder or get_embedding_model()
+    from .lexical import candidates, fuse, identifiers
+    mode = mode or ("vector" if store is not None else settings.SEARCH_MODE)
     # Fetch extra candidates so dedupe and the cutoff do not starve the result.
     fetch = max(limit, min(50, limit * max(1, settings.RETRIEVAL_FETCH_MULTIPLIER)))
+    lexical = candidates(query, active, fetch) if mode != "vector" else []
+    if mode == "lexical":
+        return dedupe_hits(lexical)[:limit]
+    embedder = embedder or get_embedding_model()
     hits = []
 
     if store is not None:
@@ -205,7 +211,13 @@ def retrieve(
                 )
             )
 
-    return select_hits(hits, limit, min_score=min_score, margin=margin, dedupe=dedupe)
+    vectors = select_hits(hits, fetch, min_score=min_score, margin=margin, dedupe=dedupe)
+    if mode == "vector":
+        return vectors[:limit]
+    codes = set(identifiers(query))
+    if codes:
+        vectors = [hit for hit in vectors if codes.issubset(identifiers(hit["text"]))]
+    return fuse([lexical, vectors], limit)
 
 
 def still_active(hits, user):

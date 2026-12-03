@@ -12,7 +12,8 @@ from django.db.models import F
 from django.utils import timezone
 
 from .chunking import CHUNK_FORMAT, chunk_blocks
-from .models import Document, DocumentText, RevisionWork
+from .models import Document, DocumentText, RevisionWork, SearchPassage
+from .lexical import save_batch
 from .uploads import read_upload, upload_blocks
 from .vector_store import get_embedding_model, get_user_collection
 
@@ -237,6 +238,7 @@ def process(job_id, token):
             ):
                 return
             collection.upsert(**batch)
+            save_batch(job.document_id, job.revision, batch)
     with transaction.atomic():
         if (
             not lock_document(job.document_id)
@@ -291,6 +293,7 @@ def cleanup_one(pk, token):
     DocumentText.objects.filter(
         document_id=work.document_id, revision=work.revision
     ).delete()
+    SearchPassage.objects.filter(document_id=work.document_id, revision=work.revision).delete()
     get_user_collection(work.owner_id).delete(where=vector_filter(work))
     work.delete()
 

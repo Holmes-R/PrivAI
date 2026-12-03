@@ -1,0 +1,9 @@
+# Hybrid search pilot
+
+`SEARCH_MODE=vector` is the deployment default. On PostgreSQL, set `SEARCH_MODE=lexical` or `SEARCH_MODE=hybrid` after applying migrations and running `python backend/manage.py backfill_search_passages`. The backfill copies active Chroma passages into SQL and can be retried. New and replacement revisions write both stores during ingestion. SQLite remains available with vector mode.
+
+Lexical retrieval searches passage text using PostgreSQL English full-text ranking. Queries containing letter and digit identifiers require an exact identifier match in lexical results. Hybrid mode combines the lexical and vector ranks with reciprocal rank fusion, using `1/(60 + rank)` from each list. Results with the same document, revision and chunk ID accumulate both contributions. Existing overlap deduplication then runs before the top five are returned. The active document revision and the caller's workspace and source grants continue to control the final response. No reranker is enabled.
+
+Run `cd backend && python manage.py evaluate_hybrid --repetitions 20 --output /tmp/hybrid-results.json` against a disposable PostgreSQL database. The command creates synthetic TXT, PDF and DOCX documents and removes them afterward. It reports recall@5, citation validation, correct refusals, p95 latency and peak process RSS for exact identifiers, natural language, cross-document and unanswerable queries. It uses a deterministic hashing embedder to keep the comparison repeatable. Production neural embeddings require a separate pilot run before making a production quality claim.
+
+To roll back search behavior, set `SEARCH_MODE=vector` on every web process and restart them. Keep the SQL passage table until the next release so interrupted ingestions can retry. Back up SQL and Chroma together before dropping the passage index.

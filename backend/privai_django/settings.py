@@ -281,3 +281,9 @@ SHAREPOINT_HOST = os.getenv("SHAREPOINT_HOST", "").lower()
 SHAREPOINT_ACL_SECONDS = env_int("SHAREPOINT_ACL_SECONDS", 300)
 if not 30 <= SHAREPOINT_ACL_SECONDS <= 300:
     raise ImproperlyConfigured("SHAREPOINT_ACL_SECONDS must be between 30 and 300.")
+
+SEARCH_MODE = os.getenv("SEARCH_MODE", "vector")
+if SEARCH_MODE not in {"vector", "lexical", "hybrid"}:
+    raise ImproperlyConfigured("SEARCH_MODE must be vector, lexical or hybrid.")
+if SEARCH_MODE != "vector" and DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":
+    raise ImproperlyConfigured("Lexical and hybrid searches require PostgreSQL.")

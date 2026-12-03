@@ -151,3 +151,18 @@ class SharePointGrant(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["item", "object_id"], name="one_sharepoint_reader")]
+
+
+class SearchPassage(models.Model):
+    document = models.ForeignKey(Document, on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    chunk_id = models.CharField(max_length=255)
+    body = models.TextField()
+    identifiers = models.JSONField(default=list)
+    metadata = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["document", "revision", "chunk_id"], name="unique_search_passage")
+        ]
+        indexes = [models.Index(fields=["document", "revision"], name="search_doc_revision_idx")]
