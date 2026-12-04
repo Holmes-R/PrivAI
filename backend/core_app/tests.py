@@ -14,7 +14,6 @@ from .models import (
     LoginAttempt,
     Membership,
     Organization,
-    OrganizationInvitation,
     User,
 )
 
@@ -331,3 +330,83 @@ class HealthTests(APITestCase):
     def test_liveness(self):
         response = self.client.get('/health/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class InventoryHelperTests(APITestCase):
+    def test_sha256_file_matches_hashlib(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
+        from .management.commands.inventory_legacy import sha256_file
+
+        payload = b'privai-inventory-check'
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'original.pdf'
+            path.write_bytes(payload)
+            self.assertEqual(
+                sha256_file(path), hashlib.sha256(payload).hexdigest()
+            )
+
+    def test_resolve_media_path_rejects_traversal(self):
+        import tempfile
+
+        from .management.commands.inventory_legacy import resolve_media_path
+
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(resolve_media_path(root, '../outside.txt'))
+
+    def test_resolve_media_path_accepts_relative_file(self):
+        import tempfile
+        from pathlib import Path
+
+        from .management.commands.inventory_legacy import resolve_media_path
+
+        with tempfile.TemporaryDirectory() as root:
+            resolved = resolve_media_path(root, 'documents/2025/01/a.pdf')
+            self.assertIsNotNone(resolved)
+            self.assertTrue(str(resolved).startswith(str(Path(root).resolve())))
+
+    def test_resolve_media_path_rejects_escaping_symlink(self):
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from .management.commands.inventory_legacy import resolve_media_path
+
+        with tempfile.TemporaryDirectory() as root:
+            with tempfile.TemporaryDirectory() as outside:
+                secret = Path(outside) / 'secret.pdf'
+                secret.write_bytes(b'private')
+                link = Path(root) / 'link.pdf'
+                try:
+                    os.symlink(secret, link)
+                except (OSError, NotImplementedError):
+                    self.skipTest('symlinks unavailable on this platform')
+                self.assertIsNone(resolve_media_path(root, 'link.pdf'))
+
+
+class InventoryCommandTests(APITestCase):
+    def test_missing_legacy_tables_fail_safely(self):
+        """Without legacy tables the command writes a report, then errors."""
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            report_path = Path(tmp) / 'inventory.json'
+            with self.assertRaises(CommandError):
+                call_command('inventory_legacy', json_path=str(report_path))
+
+            self.assertTrue(report_path.exists())
+            report = json.loads(report_path.read_text(encoding='utf-8'))
+            self.assertIn('users', report['tables']['missing'])
+            self.assertTrue(
+                any(
+                    error.startswith('required_table_missing')
+                    for error in report['errors']
+                )
+            )

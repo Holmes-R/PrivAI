@@ -263,7 +263,7 @@ class Migration(migrations.Migration):
         # Add indexes
         migrations.AddIndex(
             model_name='knowledgedocument',
-            index=models.Index(fields=['organization', 'approval_status', 'expires_at'], name='knowledge_doc_approval_expiry_idx'),
+            index=models.Index(fields=['organization', 'approval_status', 'expires_at'], name='knowledge_doc_appr_exp_idx'),
         ),
         migrations.AddIndex(
             model_name='knowledgedocument',

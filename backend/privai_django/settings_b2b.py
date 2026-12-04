@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     'support_app',
     'billing_app',
     'jobs_app',
+    'migration_app',
 ]
 
 AUTH_USER_MODEL = 'core_app.User'
@@ -108,6 +109,19 @@ WSGI_APPLICATION = 'privai_django.wsgi.application'
 
 DATABASES = {'default': get_database_config(BASE_DIR)}
 
+# --- Legacy migration source -----------------------------------------------
+# The inventory/migration tooling reads the old PrivAI tables. If the legacy
+# database is separate, set LEGACY_DATABASE_URL and it is exposed as the
+# ``legacy`` alias. Otherwise the tables are expected in ``default``.
+LEGACY_DATABASE_ALIAS = os.getenv('LEGACY_DATABASE_ALIAS', 'default')
+_legacy_database_url = (os.getenv('LEGACY_DATABASE_URL') or '').strip()
+if _legacy_database_url:
+    DATABASES['legacy'] = get_database_config(
+        BASE_DIR, {'DATABASE_URL': _legacy_database_url}
+    )
+    LEGACY_DATABASE_ALIAS = 'legacy'
+
+
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {
@@ -125,6 +139,9 @@ USE_TZ = True
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.getenv('MEDIA_ROOT', os.path.join(BASE_DIR, 'media'))
+
+# Original files for legacy documents live under the legacy media root.
+LEGACY_MEDIA_ROOT = os.getenv('LEGACY_MEDIA_ROOT', MEDIA_ROOT)
 
 STATIC_URL = '/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')

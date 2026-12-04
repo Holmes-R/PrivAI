@@ -257,7 +257,7 @@ class Migration(migrations.Migration):
         # Add indexes
         migrations.AddIndex(
             model_name='supportcase',
-            index=models.Index(fields=['organization', 'status', 'updated_at'], name='support_case_status_updated_idx'),
+            index=models.Index(fields=['organization', 'status', 'updated_at'], name='support_case_status_upd_idx'),
         ),
         migrations.AddIndex(
             model_name='supportcase',
@@ -277,11 +277,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name='changeimpactreview',
-            index=models.Index(fields=['organization', 'status', 'created_at'], name='change_review_org_status_created_idx'),
+            index=models.Index(fields=['organization', 'status', 'created_at'], name='change_review_org_stat_cr_idx'),
         ),
         migrations.AddIndex(
             model_name='changeimpactreview',
-            index=models.Index(fields=['assigned_to', 'status'], name='change_review_assigned_status_idx'),
+            index=models.Index(fields=['assigned_to', 'status'], name='change_review_asg_status_idx'),
         ),
         migrations.AddIndex(
             model_name='knowledgegap',

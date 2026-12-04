@@ -9,7 +9,6 @@ Handles:
 """
 
 import uuid
-from decimal import Decimal
 from django.db import models
 from django.utils import timezone
 
@@ -157,7 +156,7 @@ class GenerationUsage(models.Model):
         indexes = [
             models.Index(
                 fields=['organization', 'created_at'],
-                name='generation_usage_org_created_idx'
+                name='gen_usage_org_created_idx'
             ),
         ]
     

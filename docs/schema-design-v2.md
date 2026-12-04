@@ -173,8 +173,12 @@
 - active_revision (integer, nullable)
 - created_at (timestamp)
 - updated_at (timestamp)
+- legacy_source_id (varchar 100, nullable) - old-database id for retry-safe import
+- requires_reupload (boolean, default false) - original missing/unreadable
+- legacy_metadata (json) - non-authoritative provenance only
 - Index: (organization_id, approval_status, expires_at)
 - Index: (organization_id, classification, approval_status)
+- Unique: (organization_id, legacy_source_id) where legacy_source_id is not null
 
 **KnowledgeDocumentRelease**
 - id (PK, UUID)
@@ -575,3 +579,58 @@
 - labels (jsonb)
 - recorded_at (timestamp)
 - Index: (metric_name, recorded_at)
+
+## 16. LEGACY MIGRATION
+
+**MigrationRun**
+- id (PK, UUID)
+- mode (varchar 20: dry_run/apply)
+- status (varchar 20: running/completed/failed)
+- source_alias (varchar 60)
+- started_at / finished_at (timestamp)
+- counts (jsonb), report (jsonb)
+- error_message (text)
+- Ordering: -started_at
+
+**LegacyRecordMap**
+- id (PK, bigserial)
+- source_alias (varchar 60)
+- entity_type (varchar 40)
+- legacy_id (varchar 100)
+- new_id (UUID, nullable)
+- checksum (varchar 64)
+- created_at / updated_at
+- Unique: (source_alias, entity_type, legacy_id)
+- Index: (entity_type, new_id)
+
+**LegacyConversation** (historical archive, never used as evidence)
+- id (PK, UUID)
+- source_alias (varchar 60)
+- legacy_source_id (varchar 100)
+- source_kind (varchar 20: chat_history/global_question)
+- organization_id (FK Organization, nullable)
+- user_id (FK User, nullable)
+- document_id (FK KnowledgeDocument, nullable)
+- question (text), answer (text)
+- legacy_sources (jsonb)
+- citation_status (varchar 20: unverified)
+- needs_review (boolean)
+- legacy_created_at / imported_at
+- Unique: (source_alias, source_kind, legacy_source_id)
+- Index: (organization_id, legacy_created_at)
+
+**LegacyQualityReport** (historical archive, never used as evidence)
+- id (PK, UUID)
+- source_alias (varchar 60)
+- legacy_source_id (varchar 100)
+- organization_id (FK Organization, nullable)
+- document_id (FK KnowledgeDocument, nullable)
+- user_id (FK User, nullable)
+- reason (text)
+- legacy_revision (integer, nullable)
+- legacy_chunk_id (varchar 255)
+- resolved (boolean)
+- needs_review (boolean)
+- legacy_created_at / imported_at
+- Unique: (source_alias, legacy_source_id)
+- Index: (organization_id, resolved)

@@ -72,7 +72,7 @@ class SupportCase(models.Model):
         indexes = [
             models.Index(
                 fields=['organization', 'status', 'updated_at'],
-                name='support_case_status_updated_idx'
+                name='support_case_status_upd_idx'
             ),
             models.Index(
                 fields=['agent', 'status'],
@@ -548,11 +548,11 @@ class ChangeImpactReview(models.Model):
         indexes = [
             models.Index(
                 fields=['organization', 'status', 'created_at'],
-                name='change_review_org_status_created_idx'
+                name='change_review_org_stat_cr_idx'
             ),
             models.Index(
                 fields=['assigned_to', 'status'],
-                name='change_review_assigned_status_idx'
+                name='change_review_asg_status_idx'
             ),
         ]
     

@@ -7,7 +7,6 @@ import uuid
 from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.utils import timezone
-from django.core.validators import RegexValidator
 
 
 class OrganizationManager(models.Manager):
@@ -201,7 +200,7 @@ class LoginAttempt(models.Model):
         indexes = [
             models.Index(
                 fields=['email', 'created_at'],
-                name='login_attempts_email_created_idx',
+                name='login_email_created_idx',
             ),
         ]
     

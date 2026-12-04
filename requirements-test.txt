@@ -14,3 +14,6 @@ requests
 pdfplumber
 celery[redis]
 Authlib
+django-cors-headers
+argon2-cffi
+stripe

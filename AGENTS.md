@@ -26,6 +26,24 @@
 - Dependencies: `requirements.txt`; test dependencies use its constraints through `requirements-test.txt` and omit neural model runtimes.
 - `openai` is installed, but no use was found in the application source. Active Django Gemini generation does not use the installed Google SDK.
 
+### B2B SaaS product (in progress)
+
+- Runs beside the legacy app on `privai_django/settings_b2b.py` (entry point
+  `backend/manage_b2b.py`); `AUTH_USER_MODEL = 'core_app.User'`; legacy apps
+  and their migrations are excluded there.
+- New apps: `core_app` (identity, organizations, memberships), `knowledge_app`,
+  `support_app`, `billing_app`, `jobs_app`, `migration_app`. Legacy apps remain
+  on `privai_django.settings` and `privai_django/urls.py`.
+- The new product uses a PostgreSQL-backed job queue and OpenAI providers;
+  Celery, Redis, ChromaDB, and local model runtimes are legacy-only.
+  `privai_django/__init__.py` imports Celery lazily so B2B settings load
+  without Celery installed.
+- B2B runtime deps added to `requirements.txt` / `requirements-test.txt`:
+  `django-cors-headers`, `argon2-cffi`, `stripe`. `requirements.lock` also lists
+  planned pgvector/OpenAI/Docling pins.
+- Migration tooling lives in `migration_app` and `legacy_import`; see
+  `docs/legacy-inventory.md` and `docs/legacy-migration.md`.
+
 ## 2. Commands
 
 ### Setup and local services
@@ -95,6 +113,23 @@ python manage.py test --tag=browser
 - Cloud verification requires `ALLOW_CLOUD_GENERATION=True`, `GEMINI_MODEL`, and `GEMINI_API_KEY`.
 - No formatter command or repository-wide formatting policy is configured; CI invokes Ruff lint only.
 
+### B2B product commands (run from `backend/`)
+
+```bash
+export DJANGO_SETTINGS_MODULE=privai_django.settings_b2b
+DATABASE_URL='' SQLITE_PATH=/tmp/privai-b2b.sqlite3 DEBUG=True python manage.py check
+DATABASE_URL='' SQLITE_PATH=/tmp/privai-b2b.sqlite3 DEBUG=True python manage.py migrate
+DATABASE_URL='' SQLITE_PATH=/tmp/privai-b2b-test.sqlite3 DEBUG=True \
+  python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app
+python manage.py inventory_legacy --json /tmp/legacy-inventory.json
+python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --apply to write
+```
+
+- An unlabelled `manage.py test` also discovers legacy app tests, which 404
+  under the B2B URLconf. List the B2B apps explicitly.
+- The end-to-end migration test seeds a synthetic SQLite legacy schema; real
+  PostgreSQL read-only/schema-discovery branches still need a PostgreSQL run.
+
 ## 3. Architecture & Directory Structure
 
 - Active request path: browser/API → Django URLs/middleware → DRF views/serializers → access checks → SQL/retrieval/generation.
@@ -111,8 +146,16 @@ PrivAI/
 ├── .github/workflows/             # CI commands
 ├── docs/                         # SharePoint, retrieval, hybrid search, performance
 └── backend/
-    ├── manage.py                 # Django management entry point
+    ├── manage.py                 # Django management entry point (legacy settings)
+    ├── manage_b2b.py             # entry point for privai_django.settings_b2b
     ├── privai_django/            # settings/config, root URLs, WSGI/ASGI, Celery
+    ├── core_app/                 # B2B identity, organizations, memberships, errors
+    ├── knowledge_app/            # B2B catalog, documents, revisions, eligibility
+    ├── support_app/              # B2B support cases, drafts, feedback, impact
+    ├── billing_app/              # B2B plans, usage, quotas, Stripe state
+    ├── jobs_app/                 # B2B PostgreSQL-backed durable jobs
+    ├── migration_app/            # legacy import bookkeeping and archives
+    ├── legacy_import/            # shared legacy table map and file helpers
     ├── auth_app/                 # users, workspace roles/invitations, OIDC
     ├── document_app/
     │   ├── models.py / views.py / serializers.py / urls.py
@@ -196,3 +239,10 @@ PrivAI/
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification.
 - No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
+- B2B checks, migrations, 43 app tests, and the end-to-end legacy import test
+  pass on SQLite with a temporary Python 3.14 venv. The project targets Python
+  3.11; PostgreSQL/pgvector, OpenAI, Stripe, email delivery, and S3 are still
+  unverified in this environment.
+- The B2B initial migrations were edited to shorten index names to 30
+  characters (Django `models.E034`); no database has applied them yet, so they
+  are not immutable released migrations.

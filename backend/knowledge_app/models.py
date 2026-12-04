@@ -304,17 +304,34 @@ class KnowledgeDocument(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     
+    # --- Legacy import provenance -------------------------------------------
+    # Stable identifier from the old database, used for retry-safe imports and
+    # audit. Unique per organization when present.
+    legacy_source_id = models.CharField(max_length=100, null=True, blank=True)
+    # Set when the original file could not be found or copied; the record is
+    # preserved but cannot be processed until a new original is uploaded.
+    requires_reupload = models.BooleanField(default=False)
+    # Non-authoritative legacy metadata (old ids, remote URL, ingestion state).
+    legacy_metadata = models.JSONField(default=dict, blank=True)
+
     class Meta:
         db_table = 'knowledge_documents'
         ordering = ['-created_at']
         indexes = [
             models.Index(
                 fields=['organization', 'approval_status', 'expires_at'],
-                name='knowledge_doc_approval_expiry_idx'
+                name='knowledge_doc_appr_exp_idx'
             ),
             models.Index(
                 fields=['organization', 'classification', 'approval_status'],
                 name='knowledge_doc_class_status_idx'
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'legacy_source_id'],
+                condition=models.Q(legacy_source_id__isnull=False),
+                name='unique_legacy_source_per_org'
             ),
         ]
     

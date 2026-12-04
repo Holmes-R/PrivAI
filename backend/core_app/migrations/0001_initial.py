@@ -138,7 +138,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name='loginattempt',
-            index=models.Index(fields=['email', 'created_at'], name='login_attempts_email_created_idx'),
+            index=models.Index(fields=['email', 'created_at'], name='login_email_created_idx'),
         ),
         migrations.AddConstraint(
             model_name='membership',
