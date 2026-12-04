@@ -1,0 +1,95 @@
+{% extends "saas_base.html" %}
+
+{% block title %}Sign in{% endblock %}
+
+{% block content %}
+<div style="min-height: 80vh; display: flex; align-items: center; justify-content: center; padding: 48px 24px;">
+    <div class="card" style="width: 100%; max-width: 440px;">
+        <div style="text-align: center; margin-bottom: 32px;">
+            <div style="width: 56px; height: 56px; background: var(--electric-cyan); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;">
+                <span style="color: white; font-weight: 700; font-size: 1.5rem;">P</span>
+            </div>
+            <h1 style="font-size: 1.875rem; font-weight: 700; margin-bottom: 8px;">Welcome back</h1>
+            <p style="color: var(--text-secondary);">Sign in to your account</p>
+        </div>
+
+        <div id="errorAlert" class="alert alert-error" style="display: none; margin-bottom: 24px;"></div>
+
+        <form id="loginForm">
+            <div class="form-group">
+                <label class="form-label" for="email">Email address</label>
+                <input 
+                    type="email" 
+                    class="form-input" 
+                    id="email" 
+                    placeholder="you@company.com"
+                    required 
+                    autocomplete="email"
+                >
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="password">Password</label>
+                <input 
+                    type="password" 
+                    class="form-input" 
+                    id="password" 
+                    placeholder="Enter your password"
+                    required 
+                    autocomplete="current-password"
+                    minlength="8"
+                >
+            </div>
+
+            <button type="submit" class="btn btn-primary" style="width: 100%;" id="submitBtn">
+                Sign in
+            </button>
+        </form>
+
+        <div style="margin-top: 24px; text-align: center;">
+            <p style="color: var(--text-secondary); font-size: 0.875rem;">
+                Don't have an account? 
+                <a href="/register/" style="color: var(--electric-cyan); font-weight: 500;">Sign up</a>
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const errorAlert = document.getElementById('errorAlert');
+    const submitBtn = document.getElementById('submitBtn');
+    
+    errorAlert.style.display = 'none';
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<div class="spinner"></div> Signing in...';
+    
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    
+    const response = await fetch('/auth/session/login/', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+        },
+        body: JSON.stringify({ email, password })
+    });
+    
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Sign in';
+    
+    if (response.ok) {
+        window.location.href = '/documents/';
+    } else {
+        const data = await response.json();
+        errorAlert.textContent = data.detail || 'Invalid email or password';
+        errorAlert.style.display = 'block';
+    }
+});
+</script>
+{% endblock %}

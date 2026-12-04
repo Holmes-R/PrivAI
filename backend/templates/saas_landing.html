@@ -1,0 +1,148 @@
+{% extends "saas_base.html" %}
+
+{% block title %}Secure Document Intelligence{% endblock %}
+
+{% block content %}
+<!-- Hero Section -->
+<div style="background: linear-gradient(135deg, #0A1628 0%, #1e293b 100%); color: white; padding: 120px 0 80px;">
+    <div class="saas-container">
+        <div style="max-width: 700px; margin: 0 auto; text-align: center;">
+            <h1 style="font-size: 3.5rem; font-weight: 700; margin-bottom: 24px; line-height: 1.1; color: white;">
+                Private AI for<br>Sensitive Documents
+            </h1>
+            <p style="font-size: 1.25rem; color: rgba(255,255,255,0.8); margin-bottom: 40px; line-height: 1.6;">
+                Ask questions across your team's confidential documents. AI-powered search that never sends your data to third parties.
+            </p>
+            <div style="display: flex; gap: 16px; justify-content: center; flex-wrap: wrap;">
+                <a href="/register/" class="btn btn-primary btn-lg">
+                    Get started
+                    <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                        <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                </a>
+                <a href="/login/" class="btn btn-secondary btn-lg" style="background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.2); color: white;">
+                    Sign in
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Features Section -->
+<div style="padding: 100px 0; background: white;">
+    <div class="saas-container">
+        <div style="text-align: center; margin-bottom: 80px;">
+            <h2 style="font-size: 2.5rem; font-weight: 700; margin-bottom: 16px;">Built for teams handling sensitive information</h2>
+            <p style="color: var(--text-secondary); font-size: 1.125rem;">Everything runs on your infrastructure. Your documents never leave your control.</p>
+        </div>
+        
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 48px;">
+            <div>
+                <div style="width: 56px; height: 56px; background: rgba(6, 182, 212, 0.1); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: 24px;">
+                    <svg width="28" height="28" fill="none" stroke="var(--electric-cyan)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                    </svg>
+                </div>
+                <h3 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 12px;">Private by design</h3>
+                <p style="color: var(--text-secondary); line-height: 1.6;">All document processing and AI inference happens on your servers. No data sent to external APIs.</p>
+            </div>
+            
+            <div>
+                <div style="width: 56px; height: 56px; background: rgba(6, 182, 212, 0.1); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: 24px;">
+                    <svg width="28" height="28" fill="none" stroke="var(--electric-cyan)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <line x1="12" y1="1" x2="12" y2="3"></line>
+                        <line x1="12" y1="21" x2="12" y2="23"></line>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                        <line x1="1" y1="12" x2="3" y2="12"></line>
+                        <line x1="21" y1="12" x2="23" y2="12"></line>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                    </svg>
+                </div>
+                <h3 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 12px;">Semantic search</h3>
+                <p style="color: var(--text-secondary); line-height: 1.6;">Ask questions in natural language. Get answers with exact citations and page references.</p>
+            </div>
+            
+            <div>
+                <div style="width: 56px; height: 56px; background: rgba(6, 182, 212, 0.1); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: 24px;">
+                    <svg width="28" height="28" fill="none" stroke="var(--electric-cyan)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                        <circle cx="9" cy="7" r="4"></circle>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                </div>
+                <h3 style="font-size: 1.25rem; font-weight: 600; margin-bottom: 12px;">Team workspaces</h3>
+                <p style="color: var(--text-secondary); line-height: 1.6;">Share documents with your team. Control access with role-based permissions.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- How it works -->
+<div style="padding: 100px 0; background: var(--surface-secondary);">
+    <div class="saas-container">
+        <div style="text-align: center; margin-bottom: 80px;">
+            <h2 style="font-size: 2.5rem; font-weight: 700; margin-bottom: 16px;">How it works</h2>
+            <p style="color: var(--text-secondary); font-size: 1.125rem;">Start asking questions in minutes</p>
+        </div>
+        
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 32px; max-width: 1000px; margin: 0 auto;">
+            <div class="card" style="text-align: center;">
+                <div style="font-family: var(--font-mono); font-size: 2rem; font-weight: 700; color: var(--electric-cyan); margin-bottom: 16px;">01</div>
+                <h3 style="font-size: 1.125rem; font-weight: 600; margin-bottom: 12px;">Upload documents</h3>
+                <p style="color: var(--text-secondary); font-size: 0.875rem;">PDF, Word, or text files. Documents are indexed automatically.</p>
+            </div>
+            
+            <div class="card" style="text-align: center;">
+                <div style="font-family: var(--font-mono); font-size: 2rem; font-weight: 700; color: var(--electric-cyan); margin-bottom: 16px;">02</div>
+                <h3 style="font-size: 1.125rem; font-weight: 600; margin-bottom: 12px;">Ask questions</h3>
+                <p style="color: var(--text-secondary); font-size: 0.875rem;">Natural language search across all documents or a specific file.</p>
+            </div>
+            
+            <div class="card" style="text-align: center;">
+                <div style="font-family: var(--font-mono); font-size: 2rem; font-weight: 700; color: var(--electric-cyan); margin-bottom: 16px;">03</div>
+                <h3 style="font-size: 1.125rem; font-weight: 600; margin-bottom: 12px;">Get answers</h3>
+                <p style="color: var(--text-secondary); font-size: 0.875rem;">AI-generated answers with citations showing exact sources.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- CTA Section -->
+<div style="padding: 100px 0; background: white; text-align: center;">
+    <div class="saas-container">
+        <h2 style="font-size: 2.5rem; font-weight: 700; margin-bottom: 24px;">Ready to get started?</h2>
+        <p style="color: var(--text-secondary); font-size: 1.125rem; margin-bottom: 40px; max-width: 600px; margin-left: auto; margin-right: auto;">
+            Deploy PrivAI on your infrastructure and start searching your documents today.
+        </p>
+        <a href="/register/" class="btn btn-primary btn-lg">
+            Create your account
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+                <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+        </a>
+    </div>
+</div>
+
+<!-- Footer -->
+<footer style="padding: 48px 0; background: var(--slate-900); color: rgba(255,255,255,0.7);">
+    <div class="saas-container">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 24px;">
+            <div style="display: flex; align-items: center; gap: 12px;">
+                <div style="width: 32px; height: 32px; background: var(--electric-cyan); border-radius: 6px; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 0.875rem;">P</div>
+                <span style="font-weight: 600; color: white;">PrivAI</span>
+            </div>
+            <div style="font-family: var(--font-mono); font-size: 0.75rem;">
+                © 2026 PrivAI. Secure document intelligence.
+            </div>
+        </div>
+    </div>
+</footer>
+{% endblock %}

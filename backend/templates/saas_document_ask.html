@@ -1,0 +1,284 @@
+{% extends "saas_base.html" %}
+
+{% block title %}{{ document_title }}{% endblock %}
+
+{% block content %}
+<div class="saas-container-narrow">
+    <!-- Document header -->
+    <div style="margin: 40px 0;">
+        <a href="/documents/" class="btn btn-ghost btn-sm" style="margin-bottom: 16px;">
+            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            Back to documents
+        </a>
+        
+        <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 24px;">
+                <div style="flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
+                        <div class="document-icon" id="docIcon">...</div>
+                        <h1 id="docTitle" style="font-size: 1.5rem; margin: 0;">Loading...</h1>
+                    </div>
+                    <div class="document-meta-row" id="docMeta"></div>
+                    <div id="docStatus" style="margin-top: 12px;"></div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="exportBtn">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="7 10 12 15 17 10"></polyline>
+                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    Export chat
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chat interface -->
+    <div class="chat-container">
+        <form id="askForm" style="margin-bottom: 48px;">
+            <div class="chat-input-wrapper">
+                <input 
+                    type="text" 
+                    class="chat-input" 
+                    id="questionInput" 
+                    placeholder="Ask a question about this document..."
+                    maxlength="2000"
+                    required
+                >
+                <button type="submit" class="chat-submit" aria-label="Ask" id="askBtn">
+                    <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="22" y1="2" x2="11" y2="13"></line>
+                        <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                </button>
+            </div>
+        </form>
+
+        <!-- Loading state -->
+        <div id="loadingState" style="display: none; text-align: center; margin: 48px 0;">
+            <div class="spinner" style="width: 32px; height: 32px; margin: 0 auto 16px;"></div>
+            <p class="text-secondary">Analyzing document...</p>
+        </div>
+
+        <!-- Chat history -->
+        <div id="chatHistory"></div>
+
+        <!-- Empty state -->
+        <div id="emptyState" style="display: none;" class="empty-state">
+            <div class="empty-state-icon">💬</div>
+            <h3 class="empty-state-title">No questions yet</h3>
+            <p class="empty-state-description">Ask anything about this document. I'll search through the content and provide answers with sources.</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DOC_ID = {{ doc_id }};
+let chatHistory = [];
+let documentReady = false;
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// Load document info
+async function loadDocument() {
+    const doc = await api.request(`/api/documents/${DOC_ID}/`);
+    if (!doc) return;
+    
+    document.getElementById('docIcon').textContent = doc.file_type;
+    document.getElementById('docTitle').textContent = doc.title;
+    
+    const meta = [];
+    meta.push(doc.file_type.toUpperCase());
+    meta.push(new Date(doc.created_at).toLocaleDateString());
+    if (doc.chunk_count) meta.push(`${doc.chunk_count} chunks indexed`);
+    document.getElementById('docMeta').innerHTML = meta.join(' <span>•</span> ');
+    
+    // Status
+    const statusDiv = document.getElementById('docStatus');
+    const statusClass = {
+        'ready': 'ready',
+        'processing': 'processing',
+        'failed': 'failed',
+        'empty': 'processing'
+    }[doc.state] || 'processing';
+    
+    const statusText = {
+        'ready': 'Ready',
+        'processing': 'Processing',
+        'failed': 'Failed',
+        'empty': 'Empty'
+    }[doc.state] || doc.state;
+    
+    statusDiv.innerHTML = `<span class="document-status ${statusClass}">${statusText}</span>`;
+    
+    if (doc.failure_reason) {
+        statusDiv.innerHTML += `<p class="text-sm text-rose" style="margin-top: 8px;">${escapeHtml(doc.failure_reason)}</p>`;
+    }
+    
+    documentReady = doc.active_revision !== null;
+    document.getElementById('questionInput').disabled = !documentReady;
+    document.getElementById('askBtn').disabled = !documentReady;
+    
+    if (!documentReady) {
+        document.getElementById('questionInput').placeholder = 'Document is still processing...';
+    }
+}
+
+// Load chat history
+async function loadHistory() {
+    const data = await api.request(`/api/history/chat/?document_id=${DOC_ID}`);
+    if (!data) return;
+    
+    chatHistory = data.results || [];
+    renderHistory();
+}
+
+// Render chat history
+function renderHistory() {
+    const container = document.getElementById('chatHistory');
+    const emptyState = document.getElementById('emptyState');
+    
+    if (chatHistory.length === 0) {
+        container.innerHTML = '';
+        emptyState.style.display = 'block';
+        return;
+    }
+    
+    emptyState.style.display = 'none';
+    container.innerHTML = chatHistory.map(entry => `
+        <div class="chat-message">
+            <div class="chat-question">${escapeHtml(entry.question)}</div>
+            <div class="chat-answer">
+                <p>${escapeHtml(entry.answer)}</p>
+                ${entry.sources && entry.sources.length > 0 ? `
+                    <div class="chat-sources">
+                        <div class="chat-sources-title">${entry.sources.length} sources</div>
+                        <div class="source-list">
+                            ${entry.sources.map(s => `
+                                <div class="source-item">
+                                    <div class="source-title">${escapeHtml(s.title)}</div>
+                                    <div class="source-meta">${s.page ? `Page ${s.page}` : ''} ${s.section ? s.section : ''}</div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        </div>
+    `).join('');
+}
+
+// Ask question
+document.getElementById('askForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    if (!documentReady) return;
+    
+    const input = document.getElementById('questionInput');
+    const question = input.value.trim();
+    if (!question) return;
+    
+    // Show loading
+    document.getElementById('loadingState').style.display = 'block';
+    document.getElementById('emptyState').style.display = 'none';
+    input.disabled = true;
+    document.getElementById('askBtn').disabled = true;
+    
+    // Clear input
+    input.value = '';
+    
+    // Send question
+    const data = await api.generate('/api/documents/ask/', {
+        question: question,
+        document_id: DOC_ID,
+        n_results: 5
+    });
+    
+    // Hide loading
+    document.getElementById('loadingState').style.display = 'none';
+    input.disabled = !documentReady;
+    document.getElementById('askBtn').disabled = !documentReady;
+    
+    if (data && data.answer) {
+        // Add to history
+        chatHistory.unshift({
+            question: question,
+            answer: data.answer,
+            sources: data.citations || data.sources || [],
+            created_at: new Date().toISOString()
+        });
+        
+        renderHistory();
+        
+        // Scroll to top
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+});
+
+// Export chat
+document.getElementById('exportBtn').addEventListener('click', async () => {
+    // Fetch all history pages
+    let allHistory = [];
+    let url = `/api/history/chat/?document_id=${DOC_ID}`;
+    
+    while (url) {
+        const data = await api.request(url);
+        if (!data) break;
+        
+        allHistory = allHistory.concat(data.results || []);
+        url = data.next;
+    }
+    
+    if (allHistory.length === 0) {
+        showAlert('No conversation history to export', 'info');
+        return;
+    }
+    
+    // Generate markdown
+    const docTitle = document.getElementById('docTitle').textContent;
+    let markdown = `# Q&A: ${docTitle}\n\n`;
+    
+    allHistory.reverse().forEach(entry => {
+        markdown += `## ${entry.question}\n\n`;
+        markdown += `${entry.answer}\n\n`;
+        
+        if (entry.sources && entry.sources.length > 0) {
+            markdown += `**Sources:**\n`;
+            entry.sources.forEach((s, i) => {
+                markdown += `- [${i + 1}] ${s.title}`;
+                if (s.page || s.section) {
+                    markdown += ` (${[s.page ? `page ${s.page}` : '', s.section].filter(Boolean).join(', ')})`;
+                }
+                markdown += '\n';
+            });
+            markdown += '\n';
+        }
+        
+        markdown += `---\n\n`;
+    });
+    
+    // Download
+    const blob = new Blob([markdown], { type: 'text/markdown' });
+    const url2 = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url2;
+    a.download = `${docTitle.replace(/[^a-zA-Z0-9]/g, '_')}_qa.md`;
+    a.click();
+    URL.revokeObjectURL(url2);
+    
+    showAlert('Chat exported', 'success');
+});
+
+// Initialize
+loadDocument();
+loadHistory();
+</script>
+{% endblock %}

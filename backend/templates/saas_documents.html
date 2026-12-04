@@ -1,0 +1,414 @@
+{% extends "saas_base.html" %}
+
+{% block title %}Documents{% endblock %}
+
+{% block content %}
+<div class="saas-container">
+    <div class="page-header">
+        <h1 class="page-title">Documents</h1>
+        <p class="page-description">Upload and manage documents. Ask questions across your knowledge base using private AI search.</p>
+    </div>
+
+    <!-- Search across all documents -->
+    <div class="chat-container" style="margin-bottom: 60px;">
+        <div class="card">
+            <h3 style="margin-bottom: 16px; font-size: 1.125rem;">Search across all documents</h3>
+            <form id="globalSearchForm">
+                <div class="chat-input-wrapper">
+                    <input 
+                        type="text" 
+                        class="chat-input" 
+                        id="globalSearchInput" 
+                        placeholder="Ask anything across your documents..."
+                        maxlength="2000"
+                        required
+                    >
+                    <button type="submit" class="chat-submit" aria-label="Search">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </div>
+            </form>
+            
+            <div id="globalSearchResult" style="display: none; margin-top: 24px;">
+                <div class="chat-answer" id="globalAnswerContent"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Actions bar -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+        <div style="display: flex; gap: 12px; align-items: center;">
+            <button class="btn btn-primary" id="uploadBtn">
+                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                Upload document
+            </button>
+            <button class="btn btn-secondary" id="refreshBtn">
+                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <polyline points="1 20 1 14 7 14"></polyline>
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                </svg>
+                Refresh
+            </button>
+        </div>
+        
+        <div style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-tertiary);">
+            <span id="documentCount">...</span>
+        </div>
+    </div>
+
+    <!-- Documents grid -->
+    <div id="documentsGrid" class="document-grid">
+        <div class="empty-state">
+            <div class="spinner" style="width: 32px; height: 32px; margin: 0 auto 16px;"></div>
+            <p class="text-secondary">Loading documents...</p>
+        </div>
+    </div>
+
+    <!-- Pagination -->
+    <div id="pagination" style="display: none; margin-top: 32px; display: flex; justify-content: center; gap: 12px; align-items: center;">
+        <button class="btn btn-secondary btn-sm" id="prevPageBtn" disabled>
+            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            Previous
+        </button>
+        <span class="mono text-sm text-secondary" id="pageInfo">Page 1</span>
+        <button class="btn btn-secondary btn-sm" id="nextPageBtn" disabled>
+            Next
+            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+        </button>
+    </div>
+</div>
+
+<!-- Upload Modal -->
+<div id="uploadModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: center; justify-content: center;">
+    <div class="card" style="width: 100%; max-width: 500px; margin: 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
+            <h3 style="margin: 0;">Upload document</h3>
+            <button class="btn btn-ghost btn-icon" id="closeModalBtn">
+                <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+            </button>
+        </div>
+        
+        <form id="uploadForm">
+            <div class="form-group">
+                <label class="form-label">Title</label>
+                <input type="text" class="form-input" id="docTitle" required>
+            </div>
+            
+            <div class="form-group">
+                <label class="form-label">File type</label>
+                <select class="form-select" id="docType">
+                    <option value="pdf">PDF</option>
+                    <option value="docx">Word Document</option>
+                    <option value="txt">Text File</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label class="form-label">File</label>
+                <input type="file" class="form-input" id="docFile" accept=".pdf,.docx,.txt" required>
+                <p class="form-hint">Maximum 10MB</p>
+                <p class="form-error" id="fileError" style="display: none;"></p>
+            </div>
+            
+            <div style="display: flex; gap: 12px; justify-content: flex-end;">
+                <button type="button" class="btn btn-secondary" id="cancelUploadBtn">Cancel</button>
+                <button type="submit" class="btn btn-primary" id="submitUploadBtn">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="17 8 12 3 7 8"></polyline>
+                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    Upload
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Delete Modal -->
+<div id="deleteModal" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: center; justify-content: center;">
+    <div class="card" style="width: 100%; max-width: 400px; margin: 24px;">
+        <h3 style="margin-bottom: 16px;">Delete document</h3>
+        <p style="color: var(--text-secondary); margin-bottom: 24px;">
+            Delete <strong id="deleteDocName"></strong>? This will remove the document, all embeddings, and conversation history.
+        </p>
+        <div style="display: flex; gap: 12px; justify-content: flex-end;">
+            <button class="btn btn-secondary" id="cancelDeleteBtn">Cancel</button>
+            <button class="btn btn-primary" id="confirmDeleteBtn" style="background: var(--rose);">
+                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+                Delete
+            </button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentPage = 1;
+let totalDocs = 0;
+let hasNext = false;
+let hasPrev = false;
+let deleteTargetId = null;
+
+// Document card template
+function createDocumentCard(doc) {
+    const card = document.createElement('div');
+    card.className = 'document-card';
+    
+    const statusClass = {
+        'ready': 'ready',
+        'processing': 'processing',
+        'failed': 'failed',
+        'empty': 'processing'
+    }[doc.state] || 'processing';
+    
+    const statusText = {
+        'ready': 'Ready',
+        'processing': 'Processing',
+        'failed': 'Failed',
+        'empty': 'Empty'
+    }[doc.state] || doc.state;
+    
+    card.innerHTML = `
+        <div class="document-card-header">
+            <div class="document-icon">${doc.file_type}</div>
+            <div class="document-status ${statusClass}">${statusText}</div>
+        </div>
+        <h3 class="document-title">${escapeHtml(doc.title)}</h3>
+        <div class="document-meta-row">
+            <span>${doc.file_type.toUpperCase()}</span>
+            <span>•</span>
+            <span>${new Date(doc.created_at).toLocaleDateString()}</span>
+            ${doc.chunk_count ? `<span>•</span><span>${doc.chunk_count} chunks</span>` : ''}
+        </div>
+        ${doc.failure_reason ? `<p class="text-sm text-rose" style="margin-bottom: 12px;">${escapeHtml(doc.failure_reason)}</p>` : ''}
+        <div class="document-actions">
+            ${doc.active_revision !== null ? 
+                `<a href="/documents/${doc.id}/ask/" class="btn btn-primary" style="flex: 1;">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                    Ask questions
+                </a>` :
+                `<button class="btn btn-secondary" style="flex: 1;" disabled>Indexing...</button>`
+            }
+            <button class="btn btn-secondary btn-icon" data-delete="${doc.id}" data-title="${escapeHtml(doc.title)}" title="Delete">
+                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+            </button>
+        </div>
+    `;
+    
+    // Attach delete handler
+    card.querySelector('[data-delete]').addEventListener('click', function() {
+        deleteTargetId = this.getAttribute('data-delete');
+        document.getElementById('deleteDocName').textContent = this.getAttribute('data-title');
+        document.getElementById('deleteModal').style.display = 'flex';
+    });
+    
+    return card;
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// Load documents
+async function loadDocuments(page = 1) {
+    const grid = document.getElementById('documentsGrid');
+    const data = await api.request(`/api/documents/?page=${page}`);
+    
+    if (!data) {
+        grid.innerHTML = '<div class="empty-state"><p class="text-secondary">Failed to load documents</p></div>';
+        return;
+    }
+    
+    currentPage = page;
+    totalDocs = data.count;
+    hasNext = !!data.next;
+    hasPrev = !!data.previous;
+    
+    const docs = data.results || [];
+    
+    if (docs.length === 0) {
+        grid.innerHTML = `
+            <div class="empty-state">
+                <div class="empty-state-icon">📄</div>
+                <h3 class="empty-state-title">No documents yet</h3>
+                <p class="empty-state-description">Upload your first document to start asking questions with AI-powered search.</p>
+                <button class="btn btn-primary" onclick="document.getElementById('uploadBtn').click()">
+                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="17 8 12 3 7 8"></polyline>
+                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    Upload document
+                </button>
+            </div>
+        `;
+        document.getElementById('pagination').style.display = 'none';
+        document.getElementById('documentCount').textContent = '0 documents';
+        return;
+    }
+    
+    grid.innerHTML = '';
+    docs.forEach(doc => {
+        grid.appendChild(createDocumentCard(doc));
+    });
+    
+    // Update pagination
+    document.getElementById('prevPageBtn').disabled = !hasPrev;
+    document.getElementById('nextPageBtn').disabled = !hasNext;
+    document.getElementById('pageInfo').textContent = `Page ${currentPage} of ${Math.ceil(totalDocs / docs.length)}`;
+    document.getElementById('pagination').style.display = 'flex';
+    
+    // Update count
+    document.getElementById('documentCount').textContent = `${totalDocs} document${totalDocs === 1 ? '' : 's'}`;
+    
+    // Auto-refresh if any are processing
+    if (docs.some(doc => doc.state === 'processing')) {
+        setTimeout(() => loadDocuments(currentPage), 3000);
+    }
+}
+
+// Global search
+document.getElementById('globalSearchForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('globalSearchInput');
+    const question = input.value.trim();
+    if (!question) return;
+    
+    const resultDiv = document.getElementById('globalSearchResult');
+    const answerDiv = document.getElementById('globalAnswerContent');
+    
+    resultDiv.style.display = 'block';
+    answerDiv.innerHTML = '<div class="spinner"></div> <span style="margin-left: 12px;">Searching...</span>';
+    
+    const data = await api.generate('/api/documents/ask/', {
+        question: question,
+        n_results: 10
+    });
+    
+    if (data && data.answer) {
+        answerDiv.innerHTML = `<p>${escapeHtml(data.answer)}</p>`;
+        if (data.sources && data.sources.length > 0) {
+            answerDiv.innerHTML += `
+                <div class="chat-sources">
+                    <div class="chat-sources-title">${data.sources.length} sources</div>
+                    <div class="source-list">
+                        ${data.sources.map(s => `
+                            <div class="source-item">
+                                <div class="source-title">${escapeHtml(s.title)}</div>
+                                <div class="source-meta">${s.page ? `Page ${s.page}` : ''}</div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+    }
+});
+
+// Upload modal
+document.getElementById('uploadBtn').addEventListener('click', () => {
+    document.getElementById('uploadModal').style.display = 'flex';
+    document.getElementById('uploadForm').reset();
+});
+
+document.getElementById('closeModalBtn').addEventListener('click', () => {
+    document.getElementById('uploadModal').style.display = 'none';
+});
+
+document.getElementById('cancelUploadBtn').addEventListener('click', () => {
+    document.getElementById('uploadModal').style.display = 'none';
+});
+
+document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const formData = new FormData();
+    formData.append('title', document.getElementById('docTitle').value);
+    formData.append('file_type', document.getElementById('docType').value);
+    formData.append('file', document.getElementById('docFile').files[0]);
+    
+    const submitBtn = document.getElementById('submitUploadBtn');
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<div class="spinner"></div> Uploading...';
+    
+    const result = await api.request('/api/documents/', 'POST', formData);
+    
+    submitBtn.disabled = false;
+    submitBtn.innerHTML = `
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        Upload
+    `;
+    
+    if (result) {
+        document.getElementById('uploadModal').style.display = 'none';
+        showAlert('Document uploaded successfully', 'success');
+        loadDocuments(1);
+    }
+});
+
+// Delete modal
+document.getElementById('cancelDeleteBtn').addEventListener('click', () => {
+    document.getElementById('deleteModal').style.display = 'none';
+});
+
+document.getElementById('confirmDeleteBtn').addEventListener('click', async () => {
+    if (!deleteTargetId) return;
+    
+    const result = await api.request(`/api/documents/${deleteTargetId}/`, 'DELETE');
+    
+    if (result !== false) {
+        document.getElementById('deleteModal').style.display = 'none';
+        showAlert('Document deleted', 'success');
+        loadDocuments(currentPage);
+    }
+});
+
+// Pagination
+document.getElementById('prevPageBtn').addEventListener('click', () => {
+    if (hasPrev) loadDocuments(currentPage - 1);
+});
+
+document.getElementById('nextPageBtn').addEventListener('click', () => {
+    if (hasNext) loadDocuments(currentPage + 1);
+});
+
+// Refresh
+document.getElementById('refreshBtn').addEventListener('click', () => {
+    loadDocuments(currentPage);
+});
+
+// Initial load
+loadDocuments();
+</script>
+{% endblock %}

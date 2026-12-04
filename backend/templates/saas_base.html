@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>{% block title %}PrivAI{% endblock %} - Secure Document Intelligence</title>
+    <meta name="description" content="Private AI-powered document search and Q&A for teams handling sensitive information.">
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Styles -->
+    <link href="/static/css/saas-design.css" rel="stylesheet">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="saas-nav">
+        <div class="saas-container">
+            <div class="saas-nav-content">
+                <a href="{% if user.is_authenticated %}/documents/{% else %}/{% endif %}" class="saas-logo">
+                    <div class="saas-logo-icon">P</div>
+                    <span>PrivAI</span>
+                </a>
+                
+                {% if user.is_authenticated %}
+                <ul class="saas-nav-links">
+                    <li><a href="/documents/" class="saas-nav-link {% if request.path == '/documents/' %}active{% endif %}">Documents</a></li>
+                    <li><a href="/ask/" class="saas-nav-link {% if request.path == '/ask/' %}active{% endif %}">Search</a></li>
+                    <li>
+                        <div class="workspace-switcher" id="workspaceSwitcher">
+                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                                <path d="M9 3v18"/>
+                            </svg>
+                            <span id="currentWorkspace">Personal</span>
+                            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="6 9 12 15 18 9"/>
+                            </svg>
+                        </div>
+                    </li>
+                    <li>
+                        <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn">Sign out</button>
+                    </li>
+                </ul>
+                {% else %}
+                <ul class="saas-nav-links">
+                    <li><a href="/login/" class="btn btn-secondary btn-sm">Sign in</a></li>
+                    <li><a href="/register/" class="btn btn-primary btn-sm">Get started</a></li>
+                </ul>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <!-- Alerts container -->
+    <div id="alerts" style="position: fixed; top: 80px; right: 24px; z-index: 1000; max-width: 400px;"></div>
+
+    <!-- Main content -->
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Scripts -->
+    <script src="/static/js/api.js"></script>
+    <script>
+        // Alert system
+        function showAlert(message, type = 'info') {
+            const alerts = document.getElementById('alerts');
+            const alert = document.createElement('div');
+            alert.className = `alert alert-${type}`;
+            alert.style.marginBottom = '12px';
+            alert.textContent = message;
+            
+            const closeBtn = document.createElement('button');
+            closeBtn.textContent = '×';
+            closeBtn.className = 'btn btn-ghost btn-sm';
+            closeBtn.style.float = 'right';
+            closeBtn.style.marginLeft = '12px';
+            closeBtn.onclick = () => alert.remove();
+            
+            alert.prepend(closeBtn);
+            alerts.appendChild(alert);
+            
+            setTimeout(() => alert.remove(), 6000);
+        }
+
+        // Logout handler
+        document.getElementById('logoutBtn')?.addEventListener('click', () => {
+            api.logout();
+        });
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,138 @@
+{% extends "saas_base.html" %}
+
+{% block title %}Sign up{% endblock %}
+
+{% block content %}
+<div style="min-height: 80vh; display: flex; align-items: center; justify-content: center; padding: 48px 24px;">
+    <div class="card" style="width: 100%; max-width: 440px;">
+        <div style="text-align: center; margin-bottom: 32px;">
+            <div style="width: 56px; height: 56px; background: var(--electric-cyan); border-radius: 12px; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;">
+                <span style="color: white; font-weight: 700; font-size: 1.5rem;">P</span>
+            </div>
+            <h1 style="font-size: 1.875rem; font-weight: 700; margin-bottom: 8px;">Create your account</h1>
+            <p style="color: var(--text-secondary);">Start using private document intelligence</p>
+        </div>
+
+        <div id="errorAlert" class="alert alert-error" style="display: none; margin-bottom: 24px;"></div>
+
+        <form id="registerForm">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px;">
+                <div>
+                    <label class="form-label" for="firstName">First name</label>
+                    <input 
+                        type="text" 
+                        class="form-input" 
+                        id="firstName" 
+                        placeholder="John"
+                        required 
+                        autocomplete="given-name"
+                    >
+                </div>
+                <div>
+                    <label class="form-label" for="lastName">Last name</label>
+                    <input 
+                        type="text" 
+                        class="form-input" 
+                        id="lastName" 
+                        placeholder="Doe"
+                        required 
+                        autocomplete="family-name"
+                    >
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="email">Email address</label>
+                <input 
+                    type="email" 
+                    class="form-input" 
+                    id="email" 
+                    placeholder="you@company.com"
+                    required 
+                    autocomplete="email"
+                >
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="password">Password</label>
+                <input 
+                    type="password" 
+                    class="form-input" 
+                    id="password" 
+                    placeholder="At least 8 characters"
+                    required 
+                    autocomplete="new-password"
+                    minlength="8"
+                >
+                <p class="form-hint">Must be at least 8 characters</p>
+            </div>
+
+            <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 8px;" id="submitBtn">
+                Create account
+            </button>
+        </form>
+
+        <div style="margin-top: 24px; text-align: center;">
+            <p style="color: var(--text-secondary); font-size: 0.875rem;">
+                Already have an account? 
+                <a href="/login/" style="color: var(--electric-cyan); font-weight: 500;">Sign in</a>
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('registerForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const errorAlert = document.getElementById('errorAlert');
+    const submitBtn = document.getElementById('submitBtn');
+    
+    errorAlert.style.display = 'none';
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<div class="spinner"></div> Creating account...';
+    
+    const firstName = document.getElementById('firstName').value;
+    const lastName = document.getElementById('lastName').value;
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+    
+    const response = await fetch('/auth/session/register/', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+        },
+        body: JSON.stringify({ 
+            first_name: firstName, 
+            last_name: lastName, 
+            email, 
+            password 
+        })
+    });
+    
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Create account';
+    
+    if (response.ok) {
+        window.location.href = '/documents/';
+    } else {
+        const data = await response.json();
+        const errors = [];
+        
+        if (data.email) errors.push(...data.email);
+        if (data.password) errors.push(...data.password);
+        if (data.first_name) errors.push(...data.first_name);
+        if (data.last_name) errors.push(...data.last_name);
+        if (data.detail) errors.push(data.detail);
+        
+        errorAlert.innerHTML = errors.length > 0 
+            ? errors.join('<br>') 
+            : 'Registration failed. Please check your information.';
+        errorAlert.style.display = 'block';
+    }
+});
+</script>
+{% endblock %}
