@@ -1,0 +1,333 @@
+"""Tests for authentication, organizations and tenant isolation."""
+
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from . import services
+from .models import (
+    EmailVerification,
+    LoginAttempt,
+    Membership,
+    Organization,
+    OrganizationInvitation,
+    User,
+)
+
+
+def make_user(email, password='CorrectHorse9Battery', verified=True):
+    user = User.objects.create_user(
+        email=email, password=password, first_name='Test', last_name='User'
+    )
+    if verified:
+        user.email_verified_at = timezone.now()
+        user.is_active = True
+        user.save(update_fields=['email_verified_at', 'is_active'])
+    return user
+
+
+class RegistrationTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_registration_creates_unverified_account(self):
+        response = self.client.post(
+            '/api/v2/auth/register/',
+            {
+                'email': 'New.Person@Example.com',
+                'password': 'CorrectHorse9Battery',
+                'first_name': 'New',
+                'last_name': 'Person',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email='new.person@example.com')
+        self.assertFalse(user.is_active)
+        self.assertIsNone(user.email_verified_at)
+        self.assertTrue(EmailVerification.objects.filter(user=user).exists())
+
+    def test_duplicate_email_rejected(self):
+        make_user('taken@example.com')
+        response = self.client.post(
+            '/api/v2/auth/register/',
+            {
+                'email': 'taken@example.com',
+                'password': 'CorrectHorse9Battery',
+                'first_name': 'A',
+                'last_name': 'B',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['error']['code'], 'validation_error')
+
+    def test_weak_password_rejected(self):
+        response = self.client.post(
+            '/api/v2/auth/register/',
+            {
+                'email': 'weak@example.com',
+                'password': 'short',
+                'first_name': 'A',
+                'last_name': 'B',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class EmailVerificationTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user('verify@example.com', verified=False)
+        services.issue_email_verification(self.user)
+        self.token = EmailVerification.objects.get(user=self.user).token
+
+    def test_login_blocked_before_verification(self):
+        response = self.client.post(
+            '/api/v2/auth/login/',
+            {'email': 'verify@example.com', 'password': 'CorrectHorse9Battery'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['error']['code'], 'email_unverified')
+
+    def test_verification_activates_account(self):
+        response = self.client.post(
+            '/api/v2/auth/verify-email/', {'token': self.token}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('access', response.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+        self.assertIsNotNone(self.user.email_verified_at)
+
+    def test_token_is_single_use(self):
+        self.client.post(
+            '/api/v2/auth/verify-email/', {'token': self.token}, format='json'
+        )
+        response = self.client.post(
+            '/api/v2/auth/verify-email/', {'token': self.token}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['error']['code'], 'invalid_token')
+
+    def test_expired_token_rejected(self):
+        EmailVerification.objects.filter(user=self.user).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        response = self.client.post(
+            '/api/v2/auth/verify-email/', {'token': self.token}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data['error']['code'], 'token_expired')
+
+
+class LoginTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user('agent@example.com')
+
+    def test_login_success_returns_tokens(self):
+        response = self.client.post(
+            '/api/v2/auth/login/',
+            {'email': 'agent@example.com', 'password': 'CorrectHorse9Battery'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('access', response.data)
+        self.assertIn('refresh', response.data)
+
+    def test_wrong_password_rejected(self):
+        response = self.client.post(
+            '/api/v2/auth/login/',
+            {'email': 'agent@example.com', 'password': 'WrongPassword123'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response.data['error']['code'], 'invalid_credentials')
+
+    @override_settings(MAX_LOGIN_ATTEMPTS=3, LOGIN_ATTEMPT_WINDOW_MINUTES=15)
+    def test_brute_force_lockout(self):
+        for _ in range(3):
+            self.client.post(
+                '/api/v2/auth/login/',
+                {'email': 'agent@example.com', 'password': 'WrongPassword123'},
+                format='json',
+            )
+        response = self.client.post(
+            '/api/v2/auth/login/',
+            {'email': 'agent@example.com', 'password': 'CorrectHorse9Battery'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(response.data['error']['code'], 'rate_limited')
+        self.assertEqual(
+            LoginAttempt.objects.filter(successful=False).count(), 3
+        )
+
+
+class PasswordResetTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user('reset@example.com')
+
+    def test_reset_flow_changes_password(self):
+        response = self.client.post(
+            '/api/v2/auth/password-reset/',
+            {'email': 'reset@example.com'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+
+        from .models import PasswordResetToken
+
+        token = PasswordResetToken.objects.get(user=self.user).token
+        response = self.client.post(
+            '/api/v2/auth/password-reset/confirm/',
+            {'token': token, 'new_password': 'AnotherGood9Password'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('AnotherGood9Password'))
+
+    def test_unknown_email_does_not_reveal_existence(self):
+        response = self.client.post(
+            '/api/v2/auth/password-reset/',
+            {'email': 'nobody@example.com'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+
+
+class OrganizationTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.owner = make_user('owner@example.com')
+        self.outsider = make_user('outsider@example.com')
+        self.client.force_authenticate(self.owner)
+
+    def test_create_organization_makes_owner(self):
+        response = self.client.post(
+            '/api/v2/organizations/', {'name': 'Acme Support'}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        organization = Organization.objects.get(name='Acme Support')
+        membership = Membership.objects.get(
+            organization=organization, user=self.owner
+        )
+        self.assertEqual(membership.role, Membership.ROLE_OWNER)
+
+    def test_non_member_cannot_read_organization(self):
+        organization = services.create_organization('Private Org', self.owner)
+        self.client.force_authenticate(self.outsider)
+        response = self.client.get(f'/api/v2/organizations/{organization.id}/')
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_only_shows_member_organizations(self):
+        services.create_organization('Mine', self.owner)
+        services.create_organization('Theirs', self.outsider)
+        response = self.client.get('/api/v2/organizations/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        names = [row['name'] for row in response.data['results']]
+        self.assertEqual(names, ['Mine'])
+
+
+class MembershipTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.owner = make_user('owner2@example.com')
+        self.agent = make_user('agent2@example.com')
+        self.organization = services.create_organization('Team', self.owner)
+        Membership.objects.create(
+            organization=self.organization,
+            user=self.agent,
+            role=Membership.ROLE_SUPPORT_AGENT,
+        )
+        self.client.force_authenticate(self.owner)
+
+    def test_agent_cannot_invite(self):
+        self.client.force_authenticate(self.agent)
+        response = self.client.post(
+            f'/api/v2/organizations/{self.organization.id}/invitations/',
+            {'email': 'new@example.com', 'role': 'support_agent'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(response.data['error']['code'], 'permission_denied')
+
+    def test_owner_can_invite(self):
+        response = self.client.post(
+            f'/api/v2/organizations/{self.organization.id}/invitations/',
+            {'email': 'new@example.com', 'role': 'support_agent'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_cannot_remove_last_owner(self):
+        response = self.client.delete(
+            f'/api/v2/organizations/{self.organization.id}/members/{self.owner.id}/'
+        )
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(
+            Membership.objects.filter(
+                organization=self.organization, user=self.owner
+            ).exists()
+        )
+
+
+class InvitationTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.owner = make_user('owner3@example.com')
+        self.organization = services.create_organization('Invite Co', self.owner)
+
+    def test_invitation_requires_matching_email(self):
+        invitation = services.invite_member(
+            self.organization,
+            'invited@example.com',
+            Membership.ROLE_SUPPORT_AGENT,
+            self.owner,
+        )
+        wrong_user = make_user('someone-else@example.com')
+        self.client.force_authenticate(wrong_user)
+        response = self.client.post(
+            '/api/v2/invitations/accept/',
+            {'token': invitation.token},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_invitation_accept_creates_membership(self):
+        invitation = services.invite_member(
+            self.organization,
+            'invited@example.com',
+            Membership.ROLE_KNOWLEDGE_MANAGER,
+            self.owner,
+        )
+        invitee = make_user('invited@example.com')
+        self.client.force_authenticate(invitee)
+        response = self.client.post(
+            '/api/v2/invitations/accept/',
+            {'token': invitation.token},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        membership = Membership.objects.get(
+            organization=self.organization, user=invitee
+        )
+        self.assertEqual(membership.role, Membership.ROLE_KNOWLEDGE_MANAGER)
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
+
+
+class HealthTests(APITestCase):
+    def test_liveness(self):
+        response = self.client.get('/health/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)

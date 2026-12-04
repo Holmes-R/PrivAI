@@ -3,7 +3,7 @@
 **Maintenance:** Update this file whenever architecture, dependencies, commands, or coding conventions change. Keep it under 250 lines; verify claims against source and put unresolved details in section 6.
 
 ## 1. Project Overview & Tech Stack
-
+    
 - Self-hosted document RAG: upload PDF/DOCX/TXT, retrieve passages, generate answers/summaries/questions, retain private document chats, and share documents through workspaces.
 - Optional company OpenID Connect sign-in and import of one configured SharePoint library.
 - Source/configuration take precedence over outdated README descriptions. This guide records source inspection, not a successful deployment or test run.

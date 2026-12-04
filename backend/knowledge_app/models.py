@@ -150,7 +150,7 @@ class CustomerAccount(models.Model):
         related_name='customer_accounts'
     )
     name = models.CharField(max_length=120)
-    external_id = models.CharField(max_length=100, null=True, blank=True, unique=True)
+    external_id = models.CharField(max_length=100, null=True, blank=True)
     notes = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(default=timezone.now)

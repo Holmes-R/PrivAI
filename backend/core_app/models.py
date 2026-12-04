@@ -199,7 +199,10 @@ class LoginAttempt(models.Model):
         db_table = 'login_attempts'
         ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['email', 'created_at']),
+            models.Index(
+                fields=['email', 'created_at'],
+                name='login_attempts_email_created_idx',
+            ),
         ]
     
     def __str__(self):
