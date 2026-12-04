@@ -1,0 +1,52 @@
+# PrivAI B2B SaaS Platform - Locked Production Dependencies
+# Generated: 2026-12-04
+# Python: 3.11
+
+# Core Framework
+Django==5.2.19
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.5.1
+
+# Database & Storage
+psycopg[binary]==3.2.3
+pgvector==0.3.6
+django-storages[s3]==1.14.6
+
+# Background Jobs (PostgreSQL-backed, no Redis/Celery)
+# Will implement custom durable job queue
+
+# AI & Embeddings
+openai==1.54.4
+tiktoken==0.8.0
+
+# Document Processing
+docling==2.9.3
+docling-core==2.4.3
+pdfplumber==0.11.10
+pdfminer.six==20240706
+python-docx==1.1.2
+markdown==3.7
+
+# Authentication & Security
+Authlib==1.6.12
+PyJWT==2.13.0
+cryptography==44.0.2
+argon2-cffi==23.1.0
+
+# API & Web Serving
+gunicorn==23.0.0
+whitenoise==6.9.0
+python-multipart==0.0.20
+python-dotenv==1.0.1
+pydantic==2.10.4
+pydantic-settings==2.8.1
+
+# Billing
+stripe==11.4.0
+
+# Utilities
+requests==2.32.3
+python-dateutil==2.9.0.post0
+
+# CORS (for development API proxy)
+django-cors-headers==4.6.0

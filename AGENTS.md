@@ -1,0 +1,198 @@
+# PrivAI coding context
+
+**Maintenance:** Update this file whenever architecture, dependencies, commands, or coding conventions change. Keep it under 250 lines; verify claims against source and put unresolved details in section 6.
+
+## 1. Project Overview & Tech Stack
+
+- Self-hosted document RAG: upload PDF/DOCX/TXT, retrieve passages, generate answers/summaries/questions, retain private document chats, and share documents through workspaces.
+- Optional company OpenID Connect sign-in and import of one configured SharePoint library.
+- Source/configuration take precedence over outdated README descriptions. This guide records source inspection, not a successful deployment or test run.
+
+| Layer | Evidence-backed stack |
+| --- | --- |
+| Runtime | Python 3.11 (`.python-version`, Dockerfile, CI) |
+| Web/API | Django 5.2.19, DRF 3.15.2, Gunicorn 23.0.0, WhiteNoise 6.9.0 |
+| Authentication | Django sessions, SimpleJWT 5.5.1, DRF token authentication; Authlib 1.6.12 for OIDC |
+| SQL | SQLite by default; PostgreSQL via `DATABASE_URL` and psycopg |
+| Retrieval | ChromaDB 1.5.9; local Sentence Transformers 3.4.1, `all-MiniLM-L6-v2` on CPU |
+| Generation | Local Transformers/PyTorch seq2seq model, default `google/flan-t5-small`; optional Gemini REST calls through `requests` |
+| Background work | Celery 5.6.0, Redis broker, SQL-backed work journal |
+| Extraction | pdfplumber/pdfminer.six; python-docx |
+| Original files | Django filesystem storage or django-storages S3 backend |
+| Browser | Django templates, custom CSS/JavaScript; older templates use vendored Bootstrap and markdown-it |
+| Verification | Django test runner, Ruff 0.14.6, Playwright 1.56.0 |
+| Alternative engine | `backend/vector_engine/`: FastAPI/Uvicorn, python-jose, Google GenAI SDK; not launched by current deployment files |
+
+- Dependencies: `requirements.txt`; test dependencies use its constraints through `requirements-test.txt` and omit neural model runtimes.
+- `openai` is installed, but no use was found in the application source. Active Django Gemini generation does not use the installed Google SDK.
+
+## 2. Commands
+
+### Setup and local services
+
+- Run from repository root unless stated otherwise; activate the virtual environment in each terminal.
+- Fresh setup only: copy `.env.example` to `.env`; do not overwrite existing private configuration.
+- Settings load root `.env`. For local HTTP use `DEBUG=True`; production requires a stable `DJANGO_SECRET_KEY` of at least 32 characters.
+
+```bash
+python3.11 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+# For lint/tests, also install:
+python -m pip install -r requirements-test.txt
+```
+
+| Task | Command | Directory / prerequisite |
+| --- | --- | --- |
+| Migrate | `python backend/manage.py migrate --noinput` | Root; selected database |
+| Development web | `DEBUG=True python backend/manage.py runserver` | Root; port 8000 |
+| Vector server | `chroma run --host 127.0.0.1 --port 8001 --path backend/chroma_db` | Root; set `CHROMA_PORT=8001` for all Django processes to avoid the web port |
+| Broker | `docker compose up -d broker` | Root; Compose requires `.env` and nonempty URL-safe `POSTGRES_PASSWORD` |
+| Ingestion worker | `celery -A privai_django worker --concurrency=1 --loglevel=WARNING` | `backend/`; broker, Chroma, shared SQL/media |
+| Recovery dispatcher | `python backend/manage.py recover_documents --watch` | Root; continuously republishes SQL work |
+| Optional SharePoint sync | `python backend/manage.py sync_sharepoint --watch` | Root; configured tenant/library/credentials |
+| Collect static assets | `DEBUG=True python backend/manage.py collectstatic --noinput` | Root; also runs during Docker build |
+| Production web | `gunicorn --chdir backend privai_django.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 2 --timeout 600` | Root; production configuration |
+| Build images | `docker compose build` | Root; Compose environment configured |
+| Run complete stack | `docker compose up --build -d` | Root; SQL, broker, vectors, release, web, worker, dispatcher |
+| Enable connector service | `docker compose --profile sharepoint up -d` | Root; SharePoint configuration required |
+| Readiness | `curl --fail http://localhost:8000/ready/` | Running web; checks SQL work schema and configured Chroma heartbeat |
+
+- Compose runs migrations through its one-shot `release` service. The entrypoint only executes its command.
+- Provision local generation weights/tokenizer before use; `local_files_only=True` prevents automatic generation-model downloads. See README, “Verify generation.”
+- Embedding-model initialization may download its model. Web and ingestion workers need compatible model configuration.
+
+### CI checks and tests
+
+- Run the following from `backend/` with test dependencies installed; these match `.github/workflows/`.
+- Use isolated test configuration: `.env`/environment can otherwise select external SQL or services. Tests and benchmarks can write data/files.
+
+```bash
+ruff check .
+DEBUG=True python manage.py check
+DEBUG=True python manage.py makemigrations --check --dry-run
+python manage.py test --exclude-tag=integration --exclude-tag=browser
+python manage.py test --tag=integration
+python -m playwright install --with-deps chromium --only-shell
+python manage.py test --tag=browser
+```
+
+| Additional task | Command from `backend/` |
+| --- | --- |
+| Focused lifecycle tests | `python manage.py test document_app.test_lifecycle document_app.test_worker` |
+| SharePoint tests | `python manage.py test document_app.test_sharepoint` |
+| Verify local provider | `python manage.py verify_generation --mode local` |
+| Verify cloud provider | `python manage.py verify_generation --mode cloud` |
+| Synthetic retrieval evaluation | `python manage.py evaluate_retrieval` |
+| Hybrid evaluation | `python manage.py evaluate_hybrid --repetitions 20` |
+| Mixed workload benchmark | `python manage.py benchmark_hybrid_mixed --iterations 10` |
+| Reindex inventory | `python manage.py reindex_documents --dry-run` |
+| Reindex older chunk formats | `python manage.py reindex_documents --limit 100` |
+| SQL lexical backfill | `python manage.py backfill_search_passages` |
+| Metrics snapshot | `python manage.py document_metrics` |
+
+- Hybrid evaluation/benchmark and lexical backfill require PostgreSQL; use disposable databases for evaluation/benchmark commands.
+- Cloud verification requires `ALLOW_CLOUD_GENERATION=True`, `GEMINI_MODEL`, and `GEMINI_API_KEY`.
+- No formatter command or repository-wide formatting policy is configured; CI invokes Ruff lint only.
+
+## 3. Architecture & Directory Structure
+
+- Active request path: browser/API → Django URLs/middleware → DRF views/serializers → access checks → SQL/retrieval/generation.
+- Ingestion: SQL transaction records document intent + input bytes → after-commit Redis message containing work ID → Celery → extraction/chunking/embedding → Chroma + SQL passages → publication of active revision.
+- SQL is authoritative for access, revisions, and job state; Redis transports jobs. Dispatcher scans SQL every five seconds for recoverable work.
+- Generation runs in the web process's thread pool, not Celery. SharePoint sync is a separate polling management process.
+- Deployment definitions: `Dockerfile`, `docker-compose.yml`, `Procfile`, `render.yaml`; Render uses private Chroma/broker, PostgreSQL, and shared S3 media.
+
+```text
+PrivAI/
+├── AGENTS.md
+├── README.md / requirements*.txt / ruff.toml / .env.example
+├── Dockerfile / docker-compose.yml / docker-entrypoint.sh / Procfile / render.yaml
+├── .github/workflows/             # CI commands
+├── docs/                         # SharePoint, retrieval, hybrid search, performance
+└── backend/
+    ├── manage.py                 # Django management entry point
+    ├── privai_django/            # settings/config, root URLs, WSGI/ASGI, Celery
+    ├── auth_app/                 # users, workspace roles/invitations, OIDC
+    ├── document_app/
+    │   ├── models.py / views.py / serializers.py / urls.py
+    │   ├── access.py / lifecycle.py / tasks.py / signals.py
+    │   ├── uploads.py / chunking.py / vector_store.py
+    │   ├── retrieval.py / lexical.py / rag.py / generation.py / citations.py
+    │   ├── text_cache.py / generation_cache.py / queries.py / state.py
+    │   ├── sharepoint.py / sharepoint_graph.py / metrics.py / middleware.py
+    │   ├── management/commands/  # recovery, rebuild, reindex, evaluation
+    │   └── evaluation/          # synthetic corpus, hashing embedder, memory store
+    ├── feedback_app/            # private history, global question references, reports
+    ├── frontend_app/            # template selection; browser test
+    ├── templates/               # active saas_* pages and older template family
+    ├── static/                  # CSS, JS, vendored browser libraries
+    └── vector_engine/app/       # alternative FastAPI implementation
+```
+
+- Django apps include `migrations/` and `tests.py`/`test_*.py`; migrations encode legacy revision/workspace conversions as well as schema.
+
+## 4. Important Modules & Implementation Details
+
+| Area | Critical implementation / invariant |
+| --- | --- |
+| Startup | `manage.py`, `privai_django/wsgi.py`; `settings.py` uses `config.py` environment validation; `privai_django/celery.py` autodiscovers tasks |
+| Authentication | `auth_app/views.py`: session login/register/logout and JWT login/register; browser CSRF token comes from page metadata via `static/js/api.js` |
+| Workspace permissions | `auth_app/workspaces.py`: viewer reads/asks; editor mutates documents; owner manages membership/policy; preserve at least one owner |
+| Document authorization | `document_app/access.py`: use `accessible_documents()`/`active_documents()` rather than uploader-only filtering; recheck access/revisions before returning generated/cached content |
+| SharePoint access | Workspace membership + verified tenant Entra ID + fresh direct-user grant + matching active/local revision; imported documents are read-only to normal API mutations |
+| Cloud policy | Explicit cloud mode AND deployment flag AND every contributing workspace's policy; team creation disables cloud; personal workspaces default to allowed subject to deployment policy |
+| Submission | `lifecycle.submit()`: workspace destination is fixed; hash/file-type equality reuses intended revision; `transaction.on_commit()` dispatch avoids publishing uncommitted work |
+| Publication | `revision` is intended; `active_revision` is readable. Failed/in-progress replacements keep the previous original/text/vectors readable |
+| Worker ownership | `tasks.execute()`: UUID claim token, 120-second lease, max three attempts; deterministic IDs support replay; guards prevent superseded publication |
+| Cleanup | `signals.py` registers post-delete cleanup. `RevisionWork` stores integer parent IDs without FKs so cleanup survives document/user deletion |
+| Extraction/chunking | `uploads.py`: bounded validation and structured extraction; `chunking.py`: title-aware token budget, overlap, page/section/table metadata, revision-scoped IDs; format version 2 |
+| Vector storage | `vector_store.py`: lazy model/client; collection `user_<uploader_id>`; shared-workspace retrieval groups accessible documents by uploader |
+| Retrieval | `retrieval.py`: active-revision filters, collection-specific cosine/L2 metric, score floor/margin, overlap deduplication; shared by search/Q&A/evaluation |
+| Lexical/hybrid | `lexical.py`: PostgreSQL full-text search/exact identifiers; hybrid reciprocal rank fusion `1/(60+rank)`; GIN indexes in migration 0009 |
+| Prompt construction | `rag.py`: retrieved excerpts and compact citations; only server-loaded latest three document/user turns; ignores client history |
+| Generation | `generation.py`: local default, no automatic cloud fallback; 30-second deadline, two outstanding tasks, serialized local inference; Gemini retries transient errors at most once |
+| Citations | `citations.py`: validates source-number bounds, not factual entailment; invalid references are reported in metadata rather than rejecting the answer |
+| Performance | `queries.with_job_state()` avoids per-document Chroma calls; stable `-created_at,-pk` pagination, default 20/max 100; revision-keyed text and generation caches |
+| Persistence | `DocumentText` stores extracted text; `SearchPassage` stores lexical passages; successful per-document answers create `ChatHistory`; `GlobalQuestion` stores question/source IDs, not answer text |
+| Reports | `feedback_app`: reports reference exactly one chat/global question; uploader/current workspace owners can review accessible document reports |
+| Connector | `sharepoint.py`: replayable delta pages, eTag checks, claim guards, expiring permission snapshots; `sharepoint_graph.py` restricts drive/HTTPS download host and redirects |
+| Metrics | Non-identifying labels; API/provider counters are process-local, queue gauges come from SQL; `document_metrics` does not aggregate other processes' memory |
+
+- API roots: `/auth/`, `/api/documents/`, `/api/history/`; root URLconf also provides `/admin/`, `/ready/`, and authenticated `/media/<path>`.
+- Document routes: collection/detail CRUD, `ask/`, `search/`, `suggest-global/`, `<id>/preview/`, `<id>/source/<chunk>/`, `<id>/summarize/`, `<id>/suggest/`, `<id>/jobs/<revision>/` (GET status/POST retry).
+- Sessions use HttpOnly cookies and CSRF; JWT clients use Bearer access tokens. Session logout does not revoke JWTs; lifetimes are one day/seven days for access/refresh.
+- Default DRF permission is `IsAuthenticated`; public account routes explicitly opt out. Workspace management is a session-backed HTML form endpoint, not a JSON workspace API.
+- `SEARCH_MODE=vector` is default; lexical/hybrid fail startup on SQLite. Backfill existing passages before enabling lexical/hybrid.
+- Web/worker must share SQL, original-file storage, Chroma, and compatible embeddings. Do not open one embedded Chroma directory from multiple processes; use the HTTP service.
+- Upload limits default to 10 MiB, 200 PDF pages, 40 MiB expanded DOCX. Upload acknowledgment precedes deep parsing/indexing; inspect job/state fields for completion.
+- `RevisionWork.payload` can retain private bytes on pending/failed work. Back up SQL, media, and Chroma consistently; external storage/vector writes are not rolled back by SQL transactions.
+- Native generation work may finish after a response timeout and continues occupying its slot. Summary/suggestion text preparation occurs before entry into the bounded generation executor.
+- `frontend_app/views.py` currently serves `saas_*` templates. Older `documents.html`/`document_ask.html`/`ask.html` use richer shared helpers; editing those alone does not change active document pages.
+- `RAG_URL` is configured but unused by Django. `sync_google.py` is empty; model choices for Google Docs/Notion do not establish working connectors.
+
+## 5. Coding Conventions
+
+- Python: four-space indentation, snake_case functions/modules, PascalCase classes, uppercase constants; quote style/type annotations vary. Follow nearby code rather than imposing an unconfigured formatter.
+- Django patterns: thin URL declarations; DRF generic/decorated views and serializers; explicit shared lifecycle/access helpers; ORM querysets, constraints, atomic transactions, and locks for state transitions.
+- Model changes use committed numbered Django migrations; run migration-drift checks. Preserve revision-zero metadata compatibility (`document_id`) alongside modern `doc_id`/`revision_key` records.
+- Validation uses DRF serializers or Django `ValidationError`; `InvalidUpload` exposes fixed safe messages. Provider/connector exceptions must not expose credentials, signed URLs, prompts, or parser diagnostics.
+- Generation outcomes: `no_evidence` 422, `policy_denied` 403, `provider_unavailable` 503, `timeout` 504; source/access changes can return 409; inaccessible resources use 404.
+- Browser writes use same-origin cookies and `X-CSRFToken`; multipart bodies use `FormData`. Shared helpers build text nodes/approved Markdown elements; active SaaS templates also contain `innerHTML` (see section 6).
+- Tests use Django/DRF `TestCase`, `SimpleTestCase`, and transactional API fixtures; mocks/`override_settings`/temporary media isolate providers and storage.
+- `document_app/test_support.py` supplies two-user fixtures, fake embeddings/generation, and synchronous patched Celery dispatch. Check access isolation, revision races, retries, and failure outcomes when changing those paths.
+- Integration tests use temporary real Chroma; browser tests use Playwright. PostgreSQL lexical tests skip on SQLite. Synthetic evaluation uses a hashing embedder/mocked answers, not production model quality.
+- Ruff targets Python 3.11 and excludes `backend/vector_engine`; do not describe that engine as CI-linted.
+- Keep `.env`, credentials, private document content, and model/provider responses out of source and identifying logs; use `.env.example` for configuration examples.
+
+## 6. Open Questions / Unverified
+
+- Which frontend is intended? Active SaaS pages omit older cloud/workspace/citation/retry controls; `frontend_app/test_browser.py` expects older selectors such as “Upload New” and `#uploadSubmitBtn`. Current browser-suite outcome is unverified.
+- Security follow-up: active `saas_document_ask.html` inserts unescaped source sections into HTML; `saas_documents.html` uses text-context escaping inside a quoted title attribute. Runtime impact has not been exercised.
+- Email ownership: registration/profile edits do not verify mailboxes, while invitation acceptance checks account email plus invitation secret. Required identity assurance needs clarification.
+- Is the alternative FastAPI engine still supported? Deployment files do not launch it, and its access/provider behavior differs from Django; do not assume equivalent security semantics.
+- Local model provisioning/persistence, real provider availability, and production capacity have not been verified. Docker build does not provision generation weights.
+- CI does not provision PostgreSQL; full-text/GIN behavior needs separate PostgreSQL verification. Published synthetic benchmark numbers are not production neural-model/service measurements.
+- Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
+- `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification.
+- No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.

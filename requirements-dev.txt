@@ -1,0 +1,29 @@
+# PrivAI B2B SaaS Platform - Development Dependencies
+# Generated: 2026-12-04
+
+# Testing
+pytest==8.3.4
+pytest-django==4.9.0
+pytest-cov==6.0.0
+pytest-asyncio==0.24.0
+factory-boy==3.3.1
+faker==33.1.0
+
+# Code Quality
+ruff==0.8.4
+black==24.10.0
+mypy==1.13.0
+django-stubs==5.1.1
+djangorestframework-stubs==3.15.1
+
+# Browser Testing
+playwright==1.49.0
+
+# Development Tools
+ipython==8.31.0
+django-extensions==3.2.3
+django-debug-toolbar==4.4.6
+
+# Documentation
+mkdocs==1.6.1
+mkdocs-material==9.5.47
