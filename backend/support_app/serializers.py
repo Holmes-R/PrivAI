@@ -15,6 +15,7 @@ from .generation import citation_warnings
 from .models import (
     AgentFeedback,
     CaseMessage,
+    ChangeImpactReview,
     Draft,
     DraftCitation,
     DraftClaim,
@@ -475,3 +476,37 @@ class ReusableReviewSerializer(serializers.Serializer):
         choices=['current', 'needs_review', 'outdated']
     )
     notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class ChangeImpactReviewSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ChangeImpactReview
+        fields = '__all__'
+
+
+class KnowledgeGapSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = KnowledgeGap
+        fields = '__all__'
+
+
+class AgentFeedbackSerializer(serializers.ModelSerializer):
+    knowledge_gap = serializers.PrimaryKeyRelatedField(
+        queryset=KnowledgeGap.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta:
+        model = AgentFeedback
+        fields = ['id', 'feedback_type', 'comment', 'knowledge_gap', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        organization = self.context.get('organization')
+        if organization is not None:
+            self.fields['knowledge_gap'].queryset = KnowledgeGap.objects.filter(
+                organization=organization
+            )
+

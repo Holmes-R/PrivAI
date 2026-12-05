@@ -65,4 +65,14 @@ urlpatterns = [
         views.MacroDetailView.as_view(),
         name='macro-detail',
     ),
+    path(
+        'organizations/<uuid:org_id>/change-impact/',
+        views.ChangeImpactReviewListView.as_view(),
+        name='change-impact-list',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge-gaps/',
+        views.KnowledgeGapListView.as_view(),
+        name='knowledge-gap-list',
+    ),
 ]

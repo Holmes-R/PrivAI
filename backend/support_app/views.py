@@ -19,13 +19,26 @@ from core_app.permissions import require_role
 from core_app.tenancy import organization_for_member
 
 from . import generation
-from .models import CaseMessage, Draft, Macro, SavedAnswer, SupportCase
+from .models import (
+    AgentFeedback,
+    CaseMessage,
+    ChangeImpactReview,
+    Draft,
+    DraftCitation,
+    DraftClaim,
+    KnowledgeGap,
+    Macro,
+    SavedAnswer,
+    SupportCase,
+)
 from .serializers import (
     AgentFeedbackSerializer,
     CaseMessageSerializer,
+    ChangeImpactReviewSerializer,
     DraftEditSerializer,
     DraftGenerateSerializer,
     DraftSerializer,
+    KnowledgeGapSerializer,
     MacroCreateSerializer,
     MacroSerializer,
     ReusableReviewSerializer,
@@ -378,3 +391,26 @@ class MacroDetailView(OrganizationScopedMixin, generics.RetrieveUpdateAPIView):
             ]
         )
         return Response(self.get_serializer(instance).data)
+
+
+class ChangeImpactReviewListView(OrganizationScopedMixin, generics.ListAPIView):
+    serializer_class = ChangeImpactReviewSerializer
+
+    def get_queryset(self):
+        return ChangeImpactReview.objects.filter(
+            organization=self.get_organization()
+        ).order_by('-created_at')
+
+
+class KnowledgeGapListView(OrganizationScopedMixin, generics.ListCreateAPIView):
+    serializer_class = KnowledgeGapSerializer
+
+    def get_queryset(self):
+        return KnowledgeGap.objects.filter(
+            organization=self.get_organization()
+        ).order_by('-created_at')
+
+    def perform_create(self, serializer):
+        serializer.save(
+            organization=self.get_organization(), created_by=self.request.user
+        )
