@@ -183,12 +183,14 @@
 **KnowledgeDocumentRelease**
 - id (PK, UUID)
 - document_id (FK KnowledgeDocument)
-- release_id (FK Release, nullable) - null means applies to all releases
-- applies_from_release_id (FK Release, nullable) - for release intervals
-- applies_to_release_id (FK Release, nullable) - for release intervals
+- release_id (FK Release, nullable) - exact release rule
+- applies_from_release_id (FK Release, nullable) - interval start (inclusive)
+- applies_to_release_id (FK Release, nullable) - interval end (inclusive, same product)
+- is_universal (boolean) - applies to every release
 - created_at (timestamp)
 - Unique: (document_id, release_id) where release_id IS NOT NULL
-- Check: (release_id IS NOT NULL) OR (applies_from_release_id IS NOT NULL) OR universal flag
+- Check: (release_id IS NOT NULL) OR (applies_from_release_id IS NOT NULL) OR is_universal
+- No rows at all means the document is not release-scoped and applies everywhere
 
 **KnowledgeCustomerRestriction**
 - id (PK, UUID)

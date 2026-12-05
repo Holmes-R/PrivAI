@@ -239,10 +239,12 @@ PrivAI/
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification.
 - No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- B2B checks, migrations, 43 app tests, and the end-to-end legacy import test
+- B2B checks, migrations, 101 app tests, and the end-to-end legacy import test
   pass on SQLite with a temporary Python 3.14 venv. The project targets Python
   3.11; PostgreSQL/pgvector, OpenAI, Stripe, email delivery, and S3 are still
   unverified in this environment.
+- The Stage 3 catalog/eligibility API is implemented and tested; the React app
+  under `frontend/` remains a placeholder (see `docs/stage-3-catalog-api.md`).
 - The B2B initial migrations were edited to shorten index names to 30
   characters (Django `models.E034`); no database has applied them yet, so they
   are not immutable released migrations.

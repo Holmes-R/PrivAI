@@ -36,4 +36,5 @@ urlpatterns = [
     path('health/', health, name='health'),
     path('ready/', ready, name='ready'),
     path('api/v2/', include('core_app.urls')),
+    path('api/v2/', include('knowledge_app.urls')),
 ]

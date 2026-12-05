@@ -16,6 +16,7 @@ from . import services
 from .errors import ApiError, EMAIL_UNVERIFIED, INVALID_CREDENTIALS, RATE_LIMITED
 from .models import Membership, Organization, User
 from .permissions import require_role
+from .tenancy import organization_for_member
 from .serializers import (
     InvitationAcceptSerializer,
     InvitationCreateSerializer,
@@ -54,17 +55,8 @@ def _tokens_for(user):
 
 
 def _org_for_member(request, org_id):
-    """Resolve an organization the caller belongs to, else 404.
-
-    Non-members receive 404 so organization existence is not disclosed.
-    """
-    organization = get_object_or_404(Organization, pk=org_id)
-    membership = Membership.objects.filter(
-        user=request.user, organization=organization
-    ).first()
-    if membership is None:
-        raise ApiError('not_found', 'Organization not found.', 404)
-    return organization, membership
+    """Backward-compatible alias for the shared tenant resolver."""
+    return organization_for_member(request, org_id)
 
 
 # ---------------------------------------------------------------------------
