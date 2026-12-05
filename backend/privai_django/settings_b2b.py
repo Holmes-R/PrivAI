@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     'billing_app',
     'jobs_app',
     'migration_app',
+    'drf_spectacular',
 ]
 
 AUTH_USER_MODEL = 'core_app.User'
@@ -175,6 +176,14 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': env_int('API_PAGE_SIZE', 20),
     'EXCEPTION_HANDLER': 'core_app.errors.api_exception_handler',
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'PrivAI B2B SaaS API',
+    'DESCRIPTION': 'API for PrivAI B2B SaaS support platform',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
 }
 
 # --- Security ---------------------------------------------------------------

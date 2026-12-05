@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.urls import include, path
 from django.views.generic import RedirectView
 
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from core_app.spa import spa_index
 
 
@@ -42,6 +43,8 @@ urlpatterns = [
     path('api/v2/', include('knowledge_app.urls')),
     path('api/v2/', include('support_app.urls')),
     path('api/v2/', include('billing_app.urls')),
+    path('api/v2/schema/', SpectacularAPIView.as_view(), name='schema'),
+    path('api/v2/schema/swagger-ui/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path(
         '',
         RedirectView.as_view(url='/app/', permanent=False),
