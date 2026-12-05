@@ -5,16 +5,20 @@ from __future__ import annotations
 from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core_app.errors import CONFLICT, ApiError
+from core_app.errors import CONFLICT, VALIDATION_ERROR, ApiError
 from core_app.models import Membership
 from core_app.permissions import require_role
 from core_app.tenancy import organization_for_member
+from jobs_app.models import Job
 
 from . import services
+from .ingestion import uploads
+from .ingestion.validation import InvalidUpload
 from .models import (
     CustomerAccount,
     CustomerEnvironment,
@@ -418,6 +422,174 @@ class DocumentScopedMixin(OrganizationScopedMixin):
         context = super().get_serializer_context()
         context['document'] = self.get_document()
         return context
+
+
+def _document_response(document, request, organization, *, status_code):
+    return Response(
+        KnowledgeDocumentSerializer(
+            document,
+            context={'request': request, 'organization': organization},
+        ).data,
+        status=status_code,
+    )
+
+
+class KnowledgeDocumentUploadView(OrganizationScopedMixin, APIView):
+    """Multipart upload of a new document or a replacement revision."""
+
+    write_role = Membership.ROLE_SUPPORT_AGENT
+    parser_classes = (MultiPartParser, FormParser)
+
+    def post(self, request, org_id):
+        upload = request.FILES.get('file')
+        if upload is None:
+            raise ApiError(VALIDATION_ERROR, 'A file is required.', 400)
+        organization = self.get_organization()
+        classification = request.data.get(
+            'classification', KnowledgeDocument.CLASSIFICATION_INTERNAL
+        )
+        if classification not in dict(KnowledgeDocument.CLASSIFICATION_CHOICES):
+            raise ApiError(
+                VALIDATION_ERROR,
+                'The classification is not valid.',
+                400,
+            )
+        declared_type = request.data.get('file_type') or None
+        idempotency_key = (request.headers.get('Idempotency-Key') or '').strip()
+        if idempotency_key:
+            existing = Job.objects.filter(
+                organization=organization,
+                job_type=Job.TYPE_INGEST_DOCUMENT,
+                dedupe_key=f'upload:{idempotency_key}',
+            ).first()
+            if existing:
+                document = KnowledgeDocument.objects.filter(
+                    pk=existing.payload.get('document_id'),
+                    organization=organization,
+                ).first()
+                if document is not None:
+                    return _document_response(
+                        document,
+                        request,
+                        organization,
+                        status_code=status.HTTP_200_OK,
+                    )
+        try:
+            document, revision = uploads.create_uploaded_document(
+                organization,
+                request.user,
+                upload,
+                title=request.data.get('title', ''),
+                classification=classification,
+                declared_type=declared_type,
+                dedupe_key=(
+                    f'upload:{idempotency_key}' if idempotency_key else None
+                ),
+            )
+        except InvalidUpload as error:
+            raise ApiError(VALIDATION_ERROR, error.message, 400)
+        return _document_response(
+            document, request, organization, status_code=status.HTTP_201_CREATED
+        )
+
+
+class KnowledgeDocumentRevisionUploadView(KnowledgeDocumentUploadView):
+    """Multipart replacement revision for an existing document."""
+
+    def post(self, request, org_id, document_id):
+        upload = request.FILES.get('file')
+        if upload is None:
+            raise ApiError(VALIDATION_ERROR, 'A file is required.', 400)
+        document = get_object_or_404(
+            KnowledgeDocument,
+            pk=document_id,
+            organization=self.get_organization(),
+        )
+        try:
+            document, _ = uploads.add_uploaded_revision(
+                document,
+                upload,
+                declared_type=request.data.get('file_type') or None,
+            )
+        except InvalidUpload as error:
+            raise ApiError(VALIDATION_ERROR, error.message, 400)
+        return _document_response(
+            document,
+            request,
+            self.get_organization(),
+            status_code=status.HTTP_201_CREATED,
+        )
+
+
+class KnowledgeDocumentReprocessView(DocumentScopedMixin, APIView):
+    write_role = Membership.ROLE_SUPPORT_AGENT
+
+    def post(self, request, org_id, document_id):
+        document = self.get_document()
+        try:
+            uploads.reprocess_document(document)
+        except InvalidUpload as error:
+            raise ApiError(CONFLICT, error.message, 409)
+        document.refresh_from_db()
+        return _document_response(
+            document,
+            request,
+            self.get_organization(),
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class KnowledgeDocumentStatusView(DocumentScopedMixin, APIView):
+    def get(self, request, org_id, document_id):
+        document = self.get_document()
+        revision = document.revisions.order_by('-revision').first()
+        job = (
+            Job.objects.filter(
+                organization=self.get_organization(),
+                job_type=Job.TYPE_INGEST_DOCUMENT,
+                payload__document_id=str(document.id),
+            )
+            .order_by('-created_at')
+            .first()
+        )
+        return Response(
+            {
+                'document_id': str(document.id),
+                'processing_status': document.processing_status,
+                'processing_error': document.processing_error,
+                'revision': document.revision,
+                'active_revision': document.active_revision,
+                'revision_status': revision.status if revision else None,
+                'revision_error': revision.error_message if revision else '',
+                'job': (
+                    {
+                        'id': str(job.id),
+                        'status': job.status,
+                        'attempts': job.attempts,
+                        'max_attempts': job.max_attempts,
+                        'progress_percent': job.progress_percent,
+                        'progress_message': job.progress_message,
+                        'error_message': job.error_message,
+                    }
+                    if job
+                    else None
+                ),
+            }
+        )
+
+
+class KnowledgeDocumentPurgeView(DocumentScopedMixin, APIView):
+    """Permanently delete a document; cleanup work survives the row."""
+
+    def delete(self, request, org_id, document_id):
+        require_role(
+            request.user,
+            self.get_organization(),
+            Membership.ROLE_KNOWLEDGE_MANAGER,
+        )
+        document = self.get_document()
+        document.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class KnowledgeDocumentReleaseListCreateView(

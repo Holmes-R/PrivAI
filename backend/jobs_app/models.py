@@ -34,6 +34,13 @@ class Job(models.Model):
         (TYPE_CLEANUP_INDEX, 'Cleanup Index'),
         (TYPE_REBUILD_EMBEDDINGS, 'Rebuild Embeddings'),
     ]
+
+    # Worker queue partitions. A worker claims only these types so ingestion,
+    # cleanup and maintenance can run in separate processes.
+    INGESTION_TYPES = (TYPE_INGEST_DOCUMENT, TYPE_EXTRACT_TEXT)
+    EMBEDDING_TYPES = (TYPE_GENERATE_EMBEDDINGS, TYPE_REBUILD_EMBEDDINGS)
+    CLEANUP_TYPES = (TYPE_CLEANUP_FILE, TYPE_CLEANUP_INDEX)
+    MAINTENANCE_TYPES = EMBEDDING_TYPES + CLEANUP_TYPES
     
     # Job status
     STATUS_QUEUED = 'queued'
@@ -63,6 +70,9 @@ class Job(models.Model):
     priority = models.IntegerField(default=0)
     
     # Status and execution
+    # A unique key makes retry-sensitive operations idempotent. It is scoped to
+    # the organization and job type and only set when the caller opts in.
+    dedupe_key = models.CharField(max_length=120, null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -71,6 +81,8 @@ class Job(models.Model):
     )
     attempts = models.PositiveIntegerField(default=0)
     max_attempts = models.PositiveIntegerField(default=3)
+    # Backoff target. NULL means immediately claimable.
+    next_attempt_at = models.DateTimeField(null=True, blank=True, db_index=True)
     
     # Worker lease
     lease_until = models.DateTimeField(null=True, blank=True, db_index=True)
@@ -87,6 +99,7 @@ class Job(models.Model):
     
     # Timestamps
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     
@@ -104,8 +117,19 @@ class Job(models.Model):
             ),
             models.Index(
                 fields=['lease_until'],
-                condition=models.Q(status='claimed'),
+                condition=models.Q(status__in=['claimed', 'running']),
                 name='job_lease_recovery_idx'
+            ),
+            models.Index(
+                fields=['next_attempt_at'],
+                name='job_next_attempt_idx'
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'job_type', 'dedupe_key'],
+                condition=models.Q(dedupe_key__isnull=False),
+                name='unique_job_dedupe_per_org'
             ),
         ]
     

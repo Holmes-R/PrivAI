@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import {
   Link,
   useNavigate,
@@ -13,9 +13,13 @@ import {
   useDocument,
   useDocumentRestrictions,
   useDocumentRevisions,
+  useDocumentStatus,
   useDocuments,
   useOrgInvalidate,
   useReleaseRules,
+  useReprocessDocument,
+  useUploadDocument,
+  useUploadRevision,
 } from '../hooks/useCatalog'
 import { useOrg } from '../hooks/useSession'
 import { api, errorMessage, fieldError } from '../lib/api'
@@ -81,6 +85,19 @@ const EMPTY_ARTICLE: ArticleForm = {
   classification: 'internal_only',
 }
 
+function processingTone(status: string) {
+  switch (status) {
+    case 'ready':
+      return 'success' as const
+    case 'failed':
+      return 'danger' as const
+    case 'processing':
+      return 'warning' as const
+    default:
+      return 'info' as const
+  }
+}
+
 export function KnowledgePage() {
   const { orgId = '' } = useParams()
   const { organization, can, isLoading } = useOrg(orgId)
@@ -97,6 +114,12 @@ export function KnowledgePage() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState<ArticleForm>(EMPTY_ARTICLE)
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadTitle, setUploadTitle] = useState('')
+  const [uploadClassification, setUploadClassification] = useState<
+    'internal_only' | 'customer_visible'
+  >('internal_only')
 
   const createDocument = useMutation({
     mutationFn: async (payload: ArticleForm) => {
@@ -118,6 +141,8 @@ export function KnowledgePage() {
       navigate(`/orgs/${orgId}/knowledge/${document.id}`)
     },
   })
+
+  const uploadDocument = useUploadDocument(orgId)
 
   if (isLoading || documents.isLoading) {
     return <LoadingPage />
@@ -159,6 +184,28 @@ export function KnowledgePage() {
     createDocument.mutate(form)
   }
 
+  function submitUpload(event: FormEvent) {
+    event.preventDefault()
+    if (!uploadFile) {
+      return
+    }
+    uploadDocument.mutate(
+      {
+        file: uploadFile,
+        title: uploadTitle.trim() || undefined,
+        classification: uploadClassification,
+      },
+      {
+        onSuccess: (document) => {
+          setUploadOpen(false)
+          setUploadFile(null)
+          setUploadTitle('')
+          navigate(`/orgs/${orgId}/knowledge/${document.id}`)
+        },
+      },
+    )
+  }
+
   return (
     <div className="page">
       <PageHeader
@@ -167,7 +214,12 @@ export function KnowledgePage() {
         description="Only approved, active and unexpired revisions can ground a draft. Customer-visible documents can be restricted to named accounts."
         actions={
           can('support_agent') ? (
-            <Button onClick={() => setOpen(true)}>New article</Button>
+            <div className="button-row">
+              <Button variant="secondary" onClick={() => setUploadOpen(true)}>
+                Upload file
+              </Button>
+              <Button onClick={() => setOpen(true)}>New article</Button>
+            </div>
           ) : null
         }
       />
@@ -217,6 +269,7 @@ export function KnowledgePage() {
                   <th scope="col">Document</th>
                   <th scope="col">Classification</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Processing</th>
                   <th scope="col">Revision</th>
                   <th scope="col">Eligible</th>
                   <th scope="col">Updated</th>
@@ -262,6 +315,16 @@ export function KnowledgePage() {
                     </td>
                     <td className="mono">{document.revision}</td>
                     <td>
+                      <Badge tone={processingTone(document.processing_status)}>
+                        {titleCase(document.processing_status)}
+                      </Badge>
+                      {document.processing_error ? (
+                        <p className="quiet table-note">
+                          {document.processing_error}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td>
                       <Badge tone={document.is_eligible ? 'success' : 'neutral'}>
                         {document.is_eligible ? 'Yes' : 'No'}
                       </Badge>
@@ -279,7 +342,7 @@ export function KnowledgePage() {
         open={open}
         onClose={() => setOpen(false)}
         title="New manual article"
-        description="Manual articles are stored as immutable revisions. Binary uploads arrive with the ingestion stage."
+        description="Manual articles are stored as immutable revisions and processed immediately."
       >
         {createDocument.isError ? (
           <ErrorBanner message={errorMessage(createDocument.error)} />
@@ -330,6 +393,69 @@ export function KnowledgePage() {
           </FormActions>
         </form>
       </DialogShell>
+
+      <DialogShell
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        title="Upload a document"
+        description="PDF, DOCX, TXT and Markdown are supported. The file is processed in the background; approve it after processing completes."
+      >
+        {uploadDocument.isError ? (
+          <ErrorBanner message={errorMessage(uploadDocument.error)} />
+        ) : null}
+        <form onSubmit={submitUpload} className="stack">
+          <div className="field">
+            <label className="field-label" htmlFor="upload-file">
+              File
+            </label>
+            <input
+              id="upload-file"
+              type="file"
+              accept=".pdf,.docx,.txt,.md,.markdown"
+              onChange={(event) =>
+                setUploadFile(event.target.files?.[0] ?? null)
+              }
+              required
+            />
+            <p className="field-hint">
+              Maximum 10 MiB, 200 PDF pages and 40 MiB expanded DOCX.
+            </p>
+          </div>
+          <TextInput
+            label="Title (optional)"
+            value={uploadTitle}
+            onChange={(event) => setUploadTitle(event.target.value)}
+            placeholder="Uses the filename when empty"
+            maxLength={255}
+          />
+          <Select
+            label="Classification"
+            value={uploadClassification}
+            onChange={(event) =>
+              setUploadClassification(
+                event.target.value as
+                  | 'internal_only'
+                  | 'customer_visible',
+              )
+            }
+            options={[
+              { value: 'internal_only', label: 'Internal only' },
+              { value: 'customer_visible', label: 'Customer visible' },
+            ]}
+          />
+          <FormActions>
+            <Button variant="ghost" onClick={() => setUploadOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={uploadDocument.isPending || !uploadFile}
+            >
+              {uploadDocument.isPending ? 'Uploading…' : 'Upload and process'}
+            </Button>
+          </FormActions>
+        </form>
+      </DialogShell>
     </div>
   )
 }
@@ -362,13 +488,21 @@ export function KnowledgeDetailPage() {
   const catalog = useAllReleases(orgId)
   const invalidate = useOrgInvalidate(orgId)
   const deleteDocument = useDeleteDocument(orgId, documentId)
+  const uploadRevision = useUploadRevision(orgId, documentId)
+  const reprocess = useReprocessDocument(orgId, documentId)
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null)
+  const replacementInput = useRef<HTMLInputElement>(null)
   const [editingContent, setEditingContent] = useState(false)
   const [content, setContent] = useState('')
   const [ruleOpen, setRuleOpen] = useState(false)
   const [ruleForm, setRuleForm] = useState<RuleForm>(EMPTY_RULE)
   const [restrictionOpen, setRestrictionOpen] = useState(false)
   const [restrictionCustomer, setRestrictionCustomer] = useState('')
+
+  const busy =
+    document.data?.processing_status === 'pending' ||
+    document.data?.processing_status === 'processing'
+  const status = useDocumentStatus(orgId, documentId, busy)
 
   const action = useMutation({
     mutationFn: async (name: 'submit' | 'approve' | 'reject' | 'archive') => {
@@ -532,6 +666,18 @@ export function KnowledgeDetailPage() {
     addRestriction.mutate(restrictionCustomer)
   }
 
+  function chooseReplacement(file: File | null) {
+    if (file) {
+      uploadRevision.mutate(file, {
+        onSuccess: () => {
+          if (replacementInput.current) {
+            replacementInput.current.value = ''
+          }
+        },
+      })
+    }
+  }
+
   const feedbackError =
     action.error ||
     saveContent.error ||
@@ -539,7 +685,9 @@ export function KnowledgeDetailPage() {
     deleteRule.error ||
     addRestriction.error ||
     deleteRestriction.error ||
-    deleteDocument.error
+    deleteDocument.error ||
+    uploadRevision.error ||
+    reprocess.error
 
   return (
     <div className="page">
@@ -611,6 +759,21 @@ export function KnowledgeDetailPage() {
           approved until a new original is uploaded.
         </InfoBanner>
       ) : null}
+      {busy ? (
+        <InfoBanner tone="info">
+          Processing revision {value.revision}
+          {status.data?.job
+            ? ` · ${status.data.job.progress_percent}% ${status.data.job.progress_message}`
+            : '…'}{' '}
+          This page refreshes automatically.
+        </InfoBanner>
+      ) : null}
+      {value.processing_status === 'failed' ? (
+        <InfoBanner tone="warning">
+          Processing failed: {value.processing_error || 'Unknown error.'} Retry
+          after fixing the source file.
+        </InfoBanner>
+      ) : null}
       {newerUnapproved ? (
         <InfoBanner tone="warning">
           Revision {value.revision} is not published. Revision{' '}
@@ -647,9 +810,41 @@ export function KnowledgeDetailPage() {
                     }))}
                   />
                 ) : null}
-                {editable ? (
+                {editable && value.file_type === 'article' ? (
                   <Button variant="secondary" onClick={openContentEditor}>
                     New revision
+                  </Button>
+                ) : null}
+                {editable && value.file_type !== 'article' ? (
+                  <>
+                    <input
+                      ref={replacementInput}
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md,.markdown"
+                      hidden
+                      onChange={(event) =>
+                        chooseReplacement(event.target.files?.[0] ?? null)
+                      }
+                    />
+                    <Button
+                      variant="secondary"
+                      onClick={() => replacementInput.current?.click()}
+                      disabled={uploadRevision.isPending}
+                    >
+                      {uploadRevision.isPending
+                        ? 'Uploading…'
+                        : 'Upload replacement'}
+                    </Button>
+                  </>
+                ) : null}
+                {value.processing_status === 'failed' ||
+                value.processing_status === 'ready' ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() => reprocess.mutate()}
+                    disabled={reprocess.isPending}
+                  >
+                    {reprocess.isPending ? 'Queueing…' : 'Reprocess'}
                   </Button>
                 ) : null}
               </div>
@@ -674,6 +869,7 @@ export function KnowledgeDetailPage() {
                 <thead>
                   <tr>
                     <th scope="col">Revision</th>
+                    <th scope="col">Status</th>
                     <th scope="col">Words</th>
                     <th scope="col">Embedding</th>
                     <th scope="col">Hash</th>
@@ -690,6 +886,16 @@ export function KnowledgeDetailPage() {
                         <strong>{revision.revision}</strong>{' '}
                         {revision.revision === value.active_revision ? (
                           <Badge tone="success">Published</Badge>
+                        ) : null}
+                      </td>
+                      <td>
+                        <Badge tone={processingTone(revision.status)}>
+                          {titleCase(revision.status)}
+                        </Badge>
+                        {revision.error_message ? (
+                          <p className="quiet table-note">
+                            {revision.error_message}
+                          </p>
                         ) : null}
                       </td>
                       <td>{revision.word_count ?? '—'}</td>
@@ -832,6 +1038,18 @@ export function KnowledgeDetailPage() {
                       {value.is_eligible ? 'Yes' : 'No'}
                     </Badge>
                   ),
+                },
+                {
+                  label: 'Processing',
+                  value: (
+                    <Badge tone={processingTone(value.processing_status)}>
+                      {titleCase(value.processing_status)}
+                    </Badge>
+                  ),
+                },
+                {
+                  label: 'Pages',
+                  value: latest?.page_count ?? '—',
                 },
                 { label: 'Owner', value: value.owner ? shortHash(value.owner) : '—' },
                 {

@@ -1,3 +1,4 @@
+import { useCallback, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient, useQueries } from '@tanstack/react-query'
 import { api, fetchAllPages } from '../lib/api'
 import type {
@@ -6,6 +7,7 @@ import type {
   CustomerRestriction,
   DeploymentType,
   DocumentRevision,
+  DocumentStatus,
   KnowledgeDocument,
   Product,
   Release,
@@ -23,8 +25,10 @@ function orgQueryKey(orgId: string, ...parts: string[]) {
 
 export function useOrgInvalidate(orgId: string) {
   const queryClient = useQueryClient()
-  return () =>
-    queryClient.invalidateQueries({ queryKey: ['org', orgId] })
+  return useCallback(
+    () => queryClient.invalidateQueries({ queryKey: ['org', orgId] }),
+    [queryClient, orgId],
+  )
 }
 
 export function useProducts(orgId: string) {
@@ -142,6 +146,15 @@ export function useDocuments(orgId: string, filters: DocumentFilters) {
       fetchAllPages<KnowledgeDocument>(
         orgPath(orgId, `knowledge/${suffix}`),
       ),
+    refetchInterval: (current) => {
+      const rows = current.state.data ?? []
+      const busy = rows.some(
+        (row) =>
+          row.processing_status === 'pending' ||
+          row.processing_status === 'processing',
+      )
+      return busy ? 3000 : false
+    },
   })
 }
 
@@ -198,6 +211,102 @@ export function useDeleteDocument(orgId: string, documentId: string) {
       queryClient.removeQueries({
         queryKey: orgQueryKey(orgId, 'documents', documentId),
       })
+      await invalidate()
+    },
+  })
+}
+
+/** Poll ingestion progress while a document is queued or processing. */
+export function useDocumentStatus(
+  orgId: string,
+  documentId: string,
+  enabled: boolean,
+) {
+  const invalidate = useOrgInvalidate(orgId)
+  const query = useQuery({
+    queryKey: orgQueryKey(orgId, 'documents', documentId, 'status'),
+    queryFn: async () => {
+      const { data } = await api.get<DocumentStatus>(
+        orgPath(orgId, `knowledge/${documentId}/status/`),
+      )
+      return data
+    },
+    enabled,
+    refetchInterval: (current) => {
+      const state = current.state.data?.processing_status
+      return state === 'pending' || state === 'processing' ? 2000 : false
+    },
+  })
+  const settled =
+    query.data?.processing_status === 'ready' ||
+    query.data?.processing_status === 'failed'
+  useEffect(() => {
+    if (settled) {
+      // Refresh the document and revision rows once processing settles.
+      void invalidate()
+    }
+  }, [settled, invalidate])
+  return query
+}
+
+export interface UploadDocumentInput {
+  file: File
+  title?: string
+  classification?: 'internal_only' | 'customer_visible'
+}
+
+export function useUploadDocument(orgId: string) {
+  const invalidate = useOrgInvalidate(orgId)
+  return useMutation({
+    mutationFn: async (input: UploadDocumentInput) => {
+      const body = new FormData()
+      body.append('file', input.file)
+      if (input.title) {
+        body.append('title', input.title)
+      }
+      if (input.classification) {
+        body.append('classification', input.classification)
+      }
+      const { data } = await api.post<KnowledgeDocument>(
+        orgPath(orgId, 'knowledge/upload/'),
+        body,
+      )
+      return data
+    },
+    onSuccess: async () => {
+      await invalidate()
+    },
+  })
+}
+
+export function useUploadRevision(orgId: string, documentId: string) {
+  const invalidate = useOrgInvalidate(orgId)
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const body = new FormData()
+      body.append('file', file)
+      const { data } = await api.post<KnowledgeDocument>(
+        orgPath(orgId, `knowledge/${documentId}/upload/`),
+        body,
+      )
+      return data
+    },
+    onSuccess: async () => {
+      await invalidate()
+    },
+  })
+}
+
+export function useReprocessDocument(orgId: string, documentId: string) {
+  const invalidate = useOrgInvalidate(orgId)
+  return useMutation({
+    mutationFn: async () => {
+      const { data } = await api.post<KnowledgeDocument>(
+        orgPath(orgId, `knowledge/${documentId}/reprocess/`),
+      )
+      return data
+    },
+    onSuccess: async () => {
       await invalidate()
     },
   })

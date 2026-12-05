@@ -127,6 +127,8 @@ export type ApprovalStatus =
 
 export type FileType = 'pdf' | 'docx' | 'txt' | 'markdown' | 'article'
 
+export type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed'
+
 export interface KnowledgeDocument {
   id: string
   title: string
@@ -140,6 +142,9 @@ export interface KnowledgeDocument {
   expires_at: string | null
   revision: number
   active_revision: number | null
+  processing_status: ProcessingStatus
+  processing_error: string
+  processed_at: string | null
   owner: string | null
   requires_reupload: boolean
   legacy_source_id: string | null
@@ -159,7 +164,31 @@ export interface DocumentRevision {
   word_count: number | null
   embedding_model: string
   embedding_dimensions: number
+  status: string
+  error_message: string
+  extractor: string
+  page_count: number | null
+  processed_at: string | null
   created_at: string
+}
+
+export interface DocumentStatus {
+  document_id: string
+  processing_status: ProcessingStatus
+  processing_error: string
+  revision: number
+  active_revision: number | null
+  revision_status: string | null
+  revision_error: string
+  job: {
+    id: string
+    status: string
+    attempts: number
+    max_attempts: number
+    progress_percent: number
+    progress_message: string
+    error_message: string
+  } | null
 }
 
 export interface ReleaseRule {

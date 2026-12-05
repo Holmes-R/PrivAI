@@ -248,6 +248,38 @@ JOB_LEASE_SECONDS = env_int('JOB_LEASE_SECONDS', 300)
 JOB_HEARTBEAT_SECONDS = env_int('JOB_HEARTBEAT_SECONDS', 60)
 JOB_MAX_ATTEMPTS = env_int('JOB_MAX_ATTEMPTS', 3)
 JOB_POLL_INTERVAL_SECONDS = env_int('JOB_POLL_INTERVAL_SECONDS', 5)
+JOB_RETRY_BACKOFF_SECONDS = env_int('JOB_RETRY_BACKOFF_SECONDS', 5)
+JOB_RETRY_BACKOFF_MAX_SECONDS = env_int('JOB_RETRY_BACKOFF_MAX_SECONDS', 300)
+
+# --- Ingestion --------------------------------------------------------------
+# Long parser work runs in a subprocess so a pathological file can time out
+# without blocking the web process. Tests and debug shells may run inline.
+INGESTION_SUBPROCESS = env_bool('INGESTION_SUBPROCESS', not DEBUG)
+INGESTION_SUBPROCESS_TIMEOUT_SECONDS = env_int(
+    'INGESTION_SUBPROCESS_TIMEOUT_SECONDS', 300
+)
+INGESTION_MAX_EXTRACTED_CHARS = env_int(
+    'INGESTION_MAX_EXTRACTED_CHARS', 8_000_000
+)
+INGESTION_CHUNK_TOKENS = env_int('INGESTION_CHUNK_TOKENS', 400)
+INGESTION_CHUNK_OVERLAP_TOKENS = env_int('INGESTION_CHUNK_OVERLAP_TOKENS', 60)
+INGESTION_EMBEDDING_BATCH_SIZE = env_int(
+    'INGESTION_EMBEDDING_BATCH_SIZE', 64
+)
+INGESTION_EMBEDDING_MAX_RETRIES = env_int(
+    'INGESTION_EMBEDDING_MAX_RETRIES', 2
+)
+INGESTION_EMBEDDING_TIMEOUT_SECONDS = env_int(
+    'INGESTION_EMBEDDING_TIMEOUT_SECONDS', 60
+)
+INGESTION_OCR_ENABLED = env_bool('INGESTION_OCR_ENABLED', False)
+# auto: Docling when installed, pdfplumber fallback for text PDFs.
+PDF_EXTRACTOR = os.getenv('PDF_EXTRACTOR', 'auto')
+# hashing is deterministic and offline; never use it in production.
+EMBEDDING_PROVIDER = os.getenv(
+    'EMBEDDING_PROVIDER',
+    'auto' if OPENAI_API_KEY else 'hashing',
+)
 
 QUOTA_RESERVATION_TIMEOUT_MINUTES = env_int(
     'QUOTA_RESERVATION_TIMEOUT_MINUTES', 30

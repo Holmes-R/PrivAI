@@ -8,11 +8,57 @@ Handles:
 - Release eligibility and classification
 """
 
+import json
 import uuid
+
 from django.db import models
 from django.utils import timezone
 
 from core_app.models import Organization, User
+
+
+class VectorField(models.Field):
+    """Portable embedding column.
+
+    PostgreSQL stores a native ``vector(1536)`` so pgvector can index and query
+    it. SQLite (local development and tests) stores the same JSON array as text
+    so the ingestion pipeline is exercisable without PostgreSQL. The database
+    type is selected at migration time; values are always JSON arrays, which is
+    also a valid pgvector input literal.
+    """
+
+    description = 'Embedding vector'
+
+    def __init__(self, dimensions=1536, *args, **kwargs):
+        self.dimensions = dimensions
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self):
+        name, path, args, kwargs = super().deconstruct()
+        kwargs['dimensions'] = self.dimensions
+        return name, path, args, kwargs
+
+    def db_type(self, connection):
+        if connection.vendor == 'postgresql':
+            return f'vector({self.dimensions})'
+        return 'text'
+
+    def from_db_value(self, value, expression, connection):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return None
+        return list(value)
+
+    def get_prep_value(self, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value
+        return json.dumps([float(item) for item in value], separators=(',', ':'))
 
 
 class Product(models.Model):
@@ -262,6 +308,21 @@ class KnowledgeDocument(models.Model):
         (FILE_TYPE_MARKDOWN, 'Markdown'),
         (FILE_TYPE_ARTICLE, 'Manually Created Article'),
     ]
+
+    # Ingestion state of the document's *current* revision. The published
+    # ``active_revision`` is only replaced explicitly by approval, so a failed
+    # replacement never withdraws the last eligible revision.
+    PROCESSING_PENDING = 'pending'
+    PROCESSING_PROCESSING = 'processing'
+    PROCESSING_READY = 'ready'
+    PROCESSING_FAILED = 'failed'
+
+    PROCESSING_STATUS_CHOICES = [
+        (PROCESSING_PENDING, 'Pending'),
+        (PROCESSING_PROCESSING, 'Processing'),
+        (PROCESSING_READY, 'Ready'),
+        (PROCESSING_FAILED, 'Failed'),
+    ]
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
@@ -301,6 +362,13 @@ class KnowledgeDocument(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True)
     revision = models.PositiveIntegerField(default=1)
     active_revision = models.PositiveIntegerField(null=True, blank=True)
+    processing_status = models.CharField(
+        max_length=20,
+        choices=PROCESSING_STATUS_CHOICES,
+        default=PROCESSING_PENDING,
+    )
+    processing_error = models.TextField(blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
     
@@ -325,6 +393,10 @@ class KnowledgeDocument(models.Model):
             models.Index(
                 fields=['organization', 'classification', 'approval_status'],
                 name='knowledge_doc_class_status_idx'
+            ),
+            models.Index(
+                fields=['organization', 'processing_status'],
+                name='knowledge_doc_processing_idx'
             ),
         ]
         constraints = [
@@ -441,6 +513,18 @@ class KnowledgeCustomerRestriction(models.Model):
 
 class DocumentRevision(models.Model):
     """Immutable revision of a knowledge document."""
+
+    STATUS_PENDING = 'pending'
+    STATUS_PROCESSING = 'processing'
+    STATUS_READY = 'ready'
+    STATUS_FAILED = 'failed'
+
+    STATUS_CHOICES = [
+        (STATUS_PENDING, 'Pending'),
+        (STATUS_PROCESSING, 'Processing'),
+        (STATUS_READY, 'Ready'),
+        (STATUS_FAILED, 'Failed'),
+    ]
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     document = models.ForeignKey(
@@ -456,6 +540,15 @@ class DocumentRevision(models.Model):
     word_count = models.PositiveIntegerField(null=True, blank=True)
     embedding_model = models.CharField(max_length=60, default='text-embedding-3-small')
     embedding_dimensions = models.PositiveIntegerField(default=1536)
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+    error_message = models.TextField(blank=True)
+    extractor = models.CharField(max_length=60, blank=True)
+    page_count = models.PositiveIntegerField(null=True, blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     
     class Meta:
@@ -483,9 +576,8 @@ class DocumentChunk(models.Model):
     chunk_index = models.PositiveIntegerField()
     chunk_id = models.CharField(max_length=100)  # Deterministic ID for citations
     text = models.TextField()
-    # pgvector embedding (1536 dimensions for text-embedding-3-small)
-    # This requires pgvector extension in PostgreSQL
-    # embedding = models.VectorField(size=1536)
+    # Native pgvector on PostgreSQL; JSON text on SQLite for local tests.
+    embedding = VectorField(dimensions=1536, null=True, blank=True)
     page_number = models.PositiveIntegerField(null=True, blank=True)
     section_title = models.CharField(max_length=255, null=True, blank=True)
     start_offset = models.PositiveIntegerField(null=True, blank=True)
@@ -495,6 +587,9 @@ class DocumentChunk(models.Model):
     
     class Meta:
         db_table = 'document_chunks'
+        indexes = [
+            models.Index(fields=['chunk_id'], name='doc_chunk_id_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=['revision', 'chunk_index'],

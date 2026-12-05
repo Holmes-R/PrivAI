@@ -107,13 +107,24 @@ npm run build
 ```
 
 Both pass with the committed lockfile. Backend tests for the CSRF bootstrap,
-session login and SPA serving pass with the rest of the B2B suite.
+session login, SPA serving and Stage 4 ingestion pass with the rest of the B2B
+suite.
+
+## Stage 4 upload and processing UI
+
+- `KnowledgePage` has an **Upload file** dialog (PDF/DOCX/TXT/Markdown with
+  optional title and classification) and the existing manual-article dialog.
+- The list shows processing status, error text and polls every three seconds
+  while any row is pending or processing.
+- The detail page shows processing progress, failure messages and extracted
+  page count, offers **Upload replacement** for binary documents and
+  **Reprocess**, and polls the status endpoint until the revision settles.
+- Revision rows show processing status, error text and the embedding model.
 
 ## Known gaps
 
 - No Vitest/React Testing Library or Playwright suite; the UI is verified by
   type-check and production build only.
-- No upload UI yet; binary ingestion arrives with Stage 4.
 - No drafting, impact review, gap workflow, customer portal, billing or admin
   screens yet.
 - Search/filters fetch every page for small catalogs; server-side pagination

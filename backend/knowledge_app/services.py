@@ -31,7 +31,7 @@ def create_document_revision(document, content):
     ).first()
     next_revision = (latest or 0) + 1
     with transaction.atomic():
-        DocumentRevision.objects.create(
+        revision = DocumentRevision.objects.create(
             document=document,
             revision=next_revision,
             file='',
@@ -39,14 +39,16 @@ def create_document_revision(document, content):
             content_hash=content_hash,
             extracted_text=content,
             word_count=len(content.split()),
-            # Embeddings are produced by the ingestion pipeline; do not claim
-            # a model or dimensions for a manually entered revision.
+            status=DocumentRevision.STATUS_PENDING,
+            # The ingestion pipeline records the real model and dimensions.
             embedding_model='',
             embedding_dimensions=0,
         )
         document.revision = next_revision
         document.content_hash = content_hash
         document.requires_reupload = False
+        document.processing_status = KnowledgeDocument.PROCESSING_PENDING
+        document.processing_error = ''
         if document.approval_status in (
             KnowledgeDocument.APPROVAL_DRAFT,
             KnowledgeDocument.APPROVAL_PENDING_REVIEW,
@@ -57,10 +59,21 @@ def create_document_revision(document, content):
                 'revision',
                 'content_hash',
                 'requires_reupload',
+                'processing_status',
+                'processing_error',
                 'active_revision',
                 'updated_at',
             ]
         )
+
+    # Manual articles are small. Chunk and embed them synchronously so an
+    # approved draft is immediately retrievable; a failure is persisted and a
+    # retry job is queued instead of failing the request. No transaction is
+    # held across the embedding call.
+    from .ingestion import pipeline
+
+    pipeline.process_revision_sync(document, revision)
+    document.refresh_from_db()
     return next_revision
 
 
@@ -91,6 +104,19 @@ def approve_document(document, actor):
         raise ApiError(
             CONFLICT,
             'The current revision has no processed text to approve.',
+            409,
+        )
+    if revision.status != DocumentRevision.STATUS_READY:
+        raise ApiError(
+            CONFLICT,
+            'The current revision is still being processed and cannot be '
+            'approved yet.',
+            409,
+        )
+    if document.requires_reupload:
+        raise ApiError(
+            CONFLICT,
+            'Upload the original file before approving this document.',
             409,
         )
     document.approval_status = KnowledgeDocument.APPROVAL_APPROVED

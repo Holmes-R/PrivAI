@@ -440,8 +440,10 @@ class KnowledgeDocumentTests(KnowledgeApiTestCase):
         revision = DocumentRevision.objects.get(document=document)
         self.assertEqual(revision.revision, 1)
         self.assertEqual(revision.extracted_text, 'Reset the widget.')
-        self.assertEqual(revision.embedding_model, '')
-        self.assertEqual(revision.embedding_dimensions, 0)
+        self.assertEqual(revision.embedding_model, 'hashing-1536')
+        self.assertEqual(revision.embedding_dimensions, 1536)
+        self.assertEqual(revision.status, DocumentRevision.STATUS_READY)
+        self.assertTrue(revision.chunks.exists())
         self.assertEqual(
             document.content_hash,
             hashlib.sha256(b'Reset the widget.').hexdigest(),
@@ -612,7 +614,9 @@ class KnowledgeDocumentTests(KnowledgeApiTestCase):
         )
         self.assertEqual(detail.status_code, status.HTTP_200_OK)
         self.assertEqual(detail.data['extracted_text'], 'One')
-        self.assertEqual(detail.data['embedding_dimensions'], 0)
+        self.assertEqual(detail.data['embedding_dimensions'], 1536)
+        self.assertEqual(detail.data['status'], 'ready')
+        self.assertEqual(detail.data['page_count'], 1)
 
     def test_revision_history_is_tenant_scoped(self):
         document = self.make_document(

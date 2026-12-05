@@ -77,8 +77,7 @@ python -m pip install -r requirements-test.txt
 | Readiness | `curl --fail http://localhost:8000/ready/` | Running web; checks SQL work schema and configured Chroma heartbeat |
 
 - Compose runs migrations through its one-shot `release` service. The entrypoint only executes its command.
-- Provision local generation weights/tokenizer before use; `local_files_only=True` prevents automatic generation-model downloads. See README, “Verify generation.”
-- Embedding-model initialization may download its model. Web and ingestion workers need compatible model configuration.
+- Provision local generation weights/tokenizer before use; `local_files_only=True` prevents automatic generation-model downloads. Embedding-model initialization may download its model; web and ingestion workers need compatible configuration. See README, “Verify generation.”
 
 ### CI checks and tests
 
@@ -109,8 +108,7 @@ python manage.py test --tag=browser
 | SQL lexical backfill | `python manage.py backfill_search_passages` |
 | Metrics snapshot | `python manage.py document_metrics` |
 
-- Hybrid evaluation/benchmark and lexical backfill require PostgreSQL; use disposable databases for evaluation/benchmark commands.
-- Cloud verification requires `ALLOW_CLOUD_GENERATION=True`, `GEMINI_MODEL`, and `GEMINI_API_KEY`.
+- Hybrid evaluation/benchmark and lexical backfill require PostgreSQL; use disposable databases. Cloud verification requires `ALLOW_CLOUD_GENERATION=True`, `GEMINI_MODEL`, and `GEMINI_API_KEY`.
 - No formatter command or repository-wide formatting policy is configured; CI invokes Ruff lint only.
 
 ### B2B product commands (run from `backend/`)
@@ -123,12 +121,14 @@ DATABASE_URL='' SQLITE_PATH=/tmp/privai-b2b-test.sqlite3 DEBUG=True \
   python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app
 python manage.py inventory_legacy --json /tmp/legacy-inventory.json
 python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --apply to write
+# Stage 4 ingestion workers and repair commands:
+python manage.py run_worker --queues=ingestion   # run a separate cleanup worker too
+python manage.py recover_jobs                    # requeue expired leases
+python manage.py reindex_knowledge --dry-run     # rebuild embeddings from originals
 ```
 
-- An unlabelled `manage.py test` also discovers legacy app tests, which 404
-  under the B2B URLconf. List the B2B apps explicitly.
-- The end-to-end migration test seeds a synthetic SQLite legacy schema; real
-  PostgreSQL read-only/schema-discovery branches still need a PostgreSQL run.
+- An unlabelled `manage.py test` also discovers legacy app tests, which 404 under the B2B URLconf; list the B2B apps explicitly. The end-to-end migration test seeds a synthetic SQLite legacy schema; real PostgreSQL discovery still needs a PostgreSQL run.
+- Stage 4 ingestion (upload, extraction, chunking, embeddings, durable jobs) is documented in `docs/stage-4-ingestion.md`; `knowledge_app.test_ingestion` and `jobs_app.tests` cover it.
 
 ## 3. Architecture & Directory Structure
 
@@ -136,6 +136,7 @@ python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --app
 - Ingestion: SQL transaction records document intent + input bytes → after-commit Redis message containing work ID → Celery → extraction/chunking/embedding → Chroma + SQL passages → publication of active revision.
 - SQL is authoritative for access, revisions, and job state; Redis transports jobs. Dispatcher scans SQL every five seconds for recoverable work.
 - Generation runs in the web process's thread pool, not Celery. SharePoint sync is a separate polling management process.
+- B2B ingestion: SQL records the immutable revision → `jobs_app` job (PostgreSQL `SKIP LOCKED`, lease, bounded retries) → bounded extraction subprocess → deterministic chunking → OpenAI/hashing embeddings → short publish transaction. Manual articles process synchronously; binaries through `run_worker`.
 - Deployment definitions: `Dockerfile`, `docker-compose.yml`, `Procfile`, `render.yaml`; Render uses private Chroma/broker, PostgreSQL, and shared S3 media.
 
 ```text
@@ -173,8 +174,6 @@ PrivAI/
     └── vector_engine/app/       # alternative FastAPI implementation
 ```
 
-- Django apps include `migrations/` and `tests.py`/`test_*.py`; migrations encode legacy revision/workspace conversions as well as schema.
-
 ## 4. Important Modules & Implementation Details
 
 | Area | Critical implementation / invariant |
@@ -201,6 +200,8 @@ PrivAI/
 | Reports | `feedback_app`: reports reference exactly one chat/global question; uploader/current workspace owners can review accessible document reports |
 | Connector | `sharepoint.py`: replayable delta pages, eTag checks, claim guards, expiring permission snapshots; `sharepoint_graph.py` restricts drive/HTTPS download host and redirects |
 | Metrics | Non-identifying labels; API/provider counters are process-local, queue gauges come from SQL; `document_metrics` does not aggregate other processes' memory |
+| B2B jobs | `jobs_app/queue.py`: UUID claim token, lease/heartbeat, `SKIP LOCKED` on PostgreSQL, SQLite CAS fallback, backoff and expired-lease recovery; partition with `run_worker --queues=ingestion,cleanup` |
+| B2B ingestion | `knowledge_app/ingestion/`: magic-byte validation, bounded subprocess extraction (`PDF_EXTRACTOR=auto|docling|pdfplumber`), token chunks with offsets/pages/sections, batched embeddings; publish only a `ready` revision and never roll back the active one on replacement failure |
 
 - API roots: `/auth/`, `/api/documents/`, `/api/history/`; root URLconf also provides `/admin/`, `/ready/`, and authenticated `/media/<path>`.
 - Document routes: collection/detail CRUD, `ask/`, `search/`, `suggest-global/`, `<id>/preview/`, `<id>/source/<chunk>/`, `<id>/summarize/`, `<id>/suggest/`, `<id>/jobs/<revision>/` (GET status/POST retry).
@@ -230,21 +231,18 @@ PrivAI/
 
 ## 6. Open Questions / Unverified
 
-- Which frontend is intended? Active SaaS pages omit older cloud/workspace/citation/retry controls; `frontend_app/test_browser.py` expects older selectors such as “Upload New” and `#uploadSubmitBtn`. Current browser-suite outcome is unverified.
-- Security follow-up: active `saas_document_ask.html` inserts unescaped source sections into HTML; `saas_documents.html` uses text-context escaping inside a quoted title attribute. Runtime impact has not been exercised.
+- Which frontend is intended? Active SaaS pages omit older cloud/workspace/citation/retry controls; `frontend_app/test_browser.py` expects older selectors such as “Upload New” and `#uploadSubmitBtn`; the current browser-suite outcome is unverified. Active `saas_document_ask.html` inserts unescaped source sections into HTML, and `saas_documents.html` uses text-context escaping inside a quoted title attribute; runtime impact has not been exercised.
 - Email ownership: registration/profile edits do not verify mailboxes, while invitation acceptance checks account email plus invitation secret. Required identity assurance needs clarification.
 - Is the alternative FastAPI engine still supported? Deployment files do not launch it, and its access/provider behavior differs from Django; do not assume equivalent security semantics.
 - Local model provisioning/persistence, real provider availability, and production capacity have not been verified. Docker build does not provision generation weights.
 - CI does not provision PostgreSQL; full-text/GIN behavior needs separate PostgreSQL verification. Published synthetic benchmark numbers are not production neural-model/service measurements.
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
-- `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification.
-- No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- B2B checks, migrations, 101 app tests, and the end-to-end legacy import test
+- `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification. No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
+- B2B checks, migrations, 141 app tests, and the end-to-end legacy import test
   pass on SQLite with a temporary Python 3.14 venv. The project targets Python
-  3.11; PostgreSQL/pgvector, OpenAI, Stripe, email delivery, and S3 are still
-  unverified in this environment.
-- The Stage 3 catalog/eligibility API is implemented and tested; the React app
-  under `frontend/` remains a placeholder (see `docs/stage-3-catalog-api.md`).
-- The B2B initial migrations were edited to shorten index names to 30
-  characters (Django `models.E034`); no database has applied them yet, so they
-  are not immutable released migrations.
+  3.11; PostgreSQL/pgvector concurrency, OpenAI/Docling, Stripe, email delivery,
+  and S3 remain unverified in this environment.
+- The Stage 3 catalog API and the React app under `frontend/` are implemented
+  and tested; Stage 4 upload/processing UI lives in `KnowledgePage.tsx` (see
+  `docs/stage-3-catalog-api.md`, `docs/frontend-v2.md`, `docs/stage-4-ingestion.md`).
+- The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); no database has applied them yet, so they are not immutable released migrations.

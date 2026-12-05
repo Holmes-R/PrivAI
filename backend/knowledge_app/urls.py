@@ -82,9 +82,34 @@ urlpatterns = [
         name='document-list',
     ),
     path(
+        'organizations/<uuid:org_id>/knowledge/upload/',
+        views.KnowledgeDocumentUploadView.as_view(),
+        name='document-upload',
+    ),
+    path(
         'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/',
         views.KnowledgeDocumentDetailView.as_view(),
         name='document-detail',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/upload/',
+        views.KnowledgeDocumentRevisionUploadView.as_view(),
+        name='document-revision-upload',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/reprocess/',
+        views.KnowledgeDocumentReprocessView.as_view(),
+        name='document-reprocess',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/status/',
+        views.KnowledgeDocumentStatusView.as_view(),
+        name='document-status',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/purge/',
+        views.KnowledgeDocumentPurgeView.as_view(),
+        name='document-purge',
     ),
     path(
         'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/submit/',

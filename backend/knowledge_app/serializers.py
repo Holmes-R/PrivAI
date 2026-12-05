@@ -385,6 +385,9 @@ class KnowledgeDocumentSerializer(
             'expires_at',
             'revision',
             'active_revision',
+            'processing_status',
+            'processing_error',
+            'processed_at',
             'owner',
             'requires_reupload',
             'legacy_source_id',
@@ -403,6 +406,9 @@ class KnowledgeDocumentSerializer(
             'approved_at',
             'revision',
             'active_revision',
+            'processing_status',
+            'processing_error',
+            'processed_at',
             'owner',
             'requires_reupload',
             'legacy_source_id',
@@ -496,8 +502,6 @@ class KnowledgeDocumentSerializer(
             for field, value in validated_data.items():
                 setattr(instance, field, value)
             instance.save()
-            if content is not None:
-                services.create_document_revision(instance, content)
             if (
                 previous_classification
                 == KnowledgeDocument.CLASSIFICATION_CUSTOMER
@@ -505,6 +509,11 @@ class KnowledgeDocumentSerializer(
                 == KnowledgeDocument.CLASSIFICATION_INTERNAL
             ):
                 instance.customer_restrictions.all().delete()
+        # Embedding happens outside the transaction and may make a provider
+        # call; failure is recorded on the revision rather than rolling back
+        # the edit.
+        if content is not None:
+            services.create_document_revision(instance, content)
         instance.refresh_from_db()
         return instance
 
@@ -524,6 +533,11 @@ class DocumentRevisionSerializer(serializers.ModelSerializer):
             'word_count',
             'embedding_model',
             'embedding_dimensions',
+            'status',
+            'error_message',
+            'extractor',
+            'page_count',
+            'processed_at',
             'created_at',
         ]
         read_only_fields = fields
