@@ -15,6 +15,7 @@ const NAV_ITEMS = [
   { to: 'products', label: 'Products' },
   { to: 'customers', label: 'Customers' },
   { to: 'knowledge', label: 'Knowledge' },
+  { to: 'cases', label: 'Cases' },
 ]
 
 function Onboarding() {

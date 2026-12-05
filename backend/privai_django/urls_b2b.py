@@ -40,6 +40,7 @@ urlpatterns = [
     path('ready/', ready, name='ready'),
     path('api/v2/', include('core_app.urls')),
     path('api/v2/', include('knowledge_app.urls')),
+    path('api/v2/', include('support_app.urls')),
     path(
         '',
         RedirectView.as_view(url='/app/', permanent=False),

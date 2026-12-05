@@ -70,9 +70,21 @@ function apiPath(url: string): string {
 }
 
 /** Follow DRF pagination and return every result. */
-export async function fetchAllPages<T>(url: string): Promise<T[]> {
+export async function fetchAllPages<T>(
+  url: string,
+  params?: Record<string, string | undefined>,
+): Promise<T[]> {
   const items: T[] = []
-  let next: string | null = url
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value !== undefined && value !== '') {
+      query.set(key, value)
+    }
+  }
+  const queryString = query.toString()
+  let next: string | null = queryString
+    ? `${url}${url.includes('?') ? '&' : '?'}${queryString}`
+    : url
   while (next) {
     const response: { data: Paginated<T> } = await api.get<Paginated<T>>(
       apiPath(next),

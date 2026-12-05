@@ -125,10 +125,11 @@ python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --app
 python manage.py run_worker --queues=ingestion   # run a separate cleanup worker too
 python manage.py recover_jobs                    # requeue expired leases
 python manage.py reindex_knowledge --dry-run     # rebuild embeddings from originals
+python manage.py recover_drafts                  # settle crashed draft generations
 ```
 
 - An unlabelled `manage.py test` also discovers legacy app tests, which 404 under the B2B URLconf; list the B2B apps explicitly. The end-to-end migration test seeds a synthetic SQLite legacy schema; real PostgreSQL discovery still needs a PostgreSQL run.
-- Stage 4 ingestion (upload, extraction, chunking, embeddings, durable jobs) is documented in `docs/stage-4-ingestion.md`; `knowledge_app.test_ingestion` and `jobs_app.tests` cover it. Stage 5 hybrid retrieval lives in `knowledge_app/retrieval.py` (see `docs/stage-5-retrieval.md`, `knowledge_app.test_retrieval`).
+- Stages 4–6 are documented in `docs/stage-4-ingestion.md`, `docs/stage-5-retrieval.md` and `docs/stage-6-drafting.md`; tests live in `knowledge_app.test_ingestion`, `jobs_app.tests`, `knowledge_app.test_retrieval` and `support_app.tests`.
 
 ## 3. Architecture & Directory Structure
 
@@ -203,6 +204,7 @@ PrivAI/
 | B2B jobs | `jobs_app/queue.py`: UUID claim token, lease/heartbeat, `SKIP LOCKED` on PostgreSQL, SQLite CAS fallback, backoff and expired-lease recovery; partition with `run_worker --queues=ingestion,cleanup` |
 | B2B ingestion | `knowledge_app/ingestion/`: magic-byte validation, bounded subprocess extraction (`PDF_EXTRACTOR=auto|docling|pdfplumber`), token chunks with offsets/pages/sections, batched embeddings; publish only a `ready` revision and never roll back the active one on replacement failure |
 | B2B retrieval | `knowledge_app/retrieval.py`: shared hybrid search over active ready revisions using `eligible_documents()`; exact identifier + PostgreSQL full-text + exact pgvector cosine, fused with RRF `1/(60+rank)`, deduped and bounded; diagnostics manager-only |
+| B2B drafting | `support_app/generation.py`: separate customer-reply/internal-note calls, customer-visible evidence/history isolation, persisted evidence snapshot/tokens/outcome, citation validation, independent lexical claim support, source-change warnings, idempotency keys and `recover_drafts` |
 
 - API roots: `/auth/`, `/api/documents/`, `/api/history/`; root URLconf also provides `/admin/`, `/ready/`, and authenticated `/media/<path>`.
 - Document routes: collection/detail CRUD, `ask/`, `search/`, `suggest-global/`, `<id>/preview/`, `<id>/source/<chunk>/`, `<id>/summarize/`, `<id>/suggest/`, `<id>/jobs/<revision>/` (GET status/POST retry).
@@ -239,11 +241,11 @@ PrivAI/
 - CI does not provision PostgreSQL; full-text/GIN behavior needs separate PostgreSQL verification. Published synthetic benchmark numbers are not production neural-model/service measurements.
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification. No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- B2B checks, migrations, 155 app tests, and the end-to-end legacy import test
+- B2B checks, migrations, 185 app tests, and the end-to-end legacy import test
   pass on SQLite with a temporary Python 3.14 venv. The project targets Python
   3.11; PostgreSQL/pgvector concurrency, OpenAI/Docling, Stripe, email delivery,
   and S3 remain unverified in this environment.
 - The Stage 3 catalog API and the React app under `frontend/` are implemented
-  and tested; Stage 4 upload/processing UI lives in `KnowledgePage.tsx` (see
-  `docs/stage-3-catalog-api.md`, `docs/frontend-v2.md`, `docs/stage-4-ingestion.md`).
+  and tested; Stage 4 upload and Stage 6 case/draft UI live in
+  `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`).
 - The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); no database has applied them yet, so they are not immutable released migrations.

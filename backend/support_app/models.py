@@ -152,9 +152,20 @@ class Draft(models.Model):
     version = models.PositiveIntegerField()
     idempotency_key = models.CharField(max_length=64, unique=True, null=True, blank=True)
     draft_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
-    content = models.TextField()
+    content = models.TextField(blank=True, default='')
     is_edited = models.BooleanField(default=False)
-    
+
+    # Typed generation result. ``evidence_snapshot`` keeps the exact passage
+    # text and source identity used, so later source changes can be detected
+    # without trusting the current revision.
+    clarifying_questions = models.JSONField(default=list, blank=True)
+    escalation_needed = models.BooleanField(default=False)
+    escalation_reason = models.TextField(blank=True, default='')
+    evidence_snapshot = models.JSONField(default=list, blank=True)
+    generation_config = models.JSONField(default=dict, blank=True)
+    provider_outcome = models.CharField(max_length=30, blank=True, default='')
+    error_code = models.CharField(max_length=60, blank=True, default='')
+
     # Generation metadata
     generation_model = models.CharField(max_length=60, null=True, blank=True)
     generation_tokens_input = models.PositiveIntegerField(null=True, blank=True)
@@ -253,8 +264,14 @@ class DraftClaim(models.Model):
     )
     claim_text = models.TextField()
     citation_numbers = models.JSONField(default=list)  # [1, 2, 3]
-    start_offset = models.PositiveIntegerField()
-    end_offset = models.PositiveIntegerField()
+    # Independent, deterministic support check. This measures lexical overlap
+    # with the cited passages; it is not factual entailment and never
+    # auto-approves a draft.
+    supported = models.BooleanField(null=True, blank=True)
+    support_score = models.FloatField(null=True, blank=True)
+    invalid_citation_numbers = models.JSONField(default=list, blank=True)
+    start_offset = models.PositiveIntegerField(default=0)
+    end_offset = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(default=timezone.now)
     
     class Meta:

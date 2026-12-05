@@ -7,6 +7,10 @@ import {
   CustomerDetailPage,
   CustomersPage,
 } from './pages/CustomersPage'
+import {
+  CaseDetailPage,
+  CasesPage,
+} from './pages/CasesPage'
 import { DashboardPage } from './pages/DashboardPage'
 import {
   KnowledgeDetailPage,
@@ -66,6 +70,11 @@ function App() {
         <Route
           path="/orgs/:orgId/customers/:customerId"
           element={<CustomerDetailPage />}
+        />
+        <Route path="/orgs/:orgId/cases" element={<CasesPage />} />
+        <Route
+          path="/orgs/:orgId/cases/:caseId"
+          element={<CaseDetailPage />}
         />
         <Route path="/orgs/:orgId/knowledge" element={<KnowledgePage />} />
         <Route

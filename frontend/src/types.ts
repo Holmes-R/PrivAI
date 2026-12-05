@@ -229,3 +229,94 @@ export interface CustomerRestriction {
   customer_account: string
   created_at: string
 }
+
+export type CaseStatus =
+  | 'open'
+  | 'waiting_on_customer'
+  | 'resolved'
+  | 'closed'
+
+export interface SupportCase {
+  id: string
+  customer_account: string
+  customer_environment: string | null
+  agent: string | null
+  title: string
+  external_ticket_id: string | null
+  status: CaseStatus
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CaseMessage {
+  id: string
+  content: string
+  author: string | null
+  is_customer_visible: boolean
+  is_internal: boolean
+  created_at: string
+}
+
+export type DraftType = 'customer_reply' | 'internal_notes'
+export type DraftStatus =
+  | 'generating'
+  | 'partial'
+  | 'complete'
+  | 'failed'
+  | 'canceled'
+
+export interface DraftCitation {
+  citation_number: number
+  document_id: string
+  document_title: string
+  revision_number: number
+  page_number: number | null
+  section_title: string | null
+  relevance_score: number | null
+}
+
+export interface DraftClaim {
+  id: string
+  claim_text: string
+  citation_numbers: number[]
+  supported: boolean | null
+  support_score: number | null
+  invalid_citation_numbers: number[]
+  start_offset: number
+  end_offset: number
+}
+
+export interface DraftWarning {
+  citation_number: number
+  document_id: string
+  title: string
+  reason: string
+}
+
+export interface SupportDraft {
+  id: string
+  case: string
+  version: number
+  draft_type: DraftType
+  content: string
+  is_edited: boolean
+  status: DraftStatus
+  provider_outcome: string
+  error_code: string
+  clarifying_questions: string[]
+  escalation_needed: boolean
+  escalation_reason: string
+  generation_model: string | null
+  generation_tokens_input: number | null
+  generation_tokens_output: number | null
+  generation_config: Record<string, unknown>
+  retrieval_latency_ms: number | null
+  generation_latency_ms: number | null
+  citations: DraftCitation[]
+  claims: DraftClaim[]
+  warnings: DraftWarning[]
+  created_by: string
+  created_at: string
+  updated_at: string
+}

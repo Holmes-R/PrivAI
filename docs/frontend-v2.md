@@ -121,12 +121,27 @@ suite.
   **Reprocess**, and polls the status endpoint until the revision settles.
 - Revision rows show processing status, error text and the embedding model.
 
+## Stage 6 support-case drafting UI
+
+- The **Cases** section lists cases with status, message count and filters, and
+  creates cases with a customer and optional environment (which pins the
+  release).
+- Case detail shows customer-visible and internal messages, adds messages,
+  generates customer replies and internal notes as separate calls, edits drafts
+  and copies or exports text.
+- Draft cards show withdrawal/outdated warnings, escalation, clarifying
+  questions, claim support checks, citations with revision/page/section and
+  provider/token/latency metadata. Agents can save a draft as a saved answer or
+  macro and submit categorized feedback.
+- Generate requests send an `Idempotency-Key`; the key is retained across a
+  failed attempt and cleared on success, so retrying does not duplicate a
+  stored draft.
+
 ## Known gaps
 
 - No Vitest/React Testing Library or Playwright suite; the UI is verified by
   type-check and production build only.
-- No drafting, impact review, gap workflow, customer portal, billing or admin
-  screens yet.
+- No impact review, gap workflow, customer portal, billing or admin screens yet.
 - Search/filters fetch every page for small catalogs; server-side pagination
   controls will be needed for large tenants.
 - No offline/optimistic update strategy beyond query invalidation.
