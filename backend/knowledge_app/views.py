@@ -10,13 +10,17 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core_app.errors import CONFLICT, VALIDATION_ERROR, ApiError
+from core_app.errors import (
+    CONFLICT,
+    VALIDATION_ERROR,
+    ApiError,
+)
 from core_app.models import Membership
 from core_app.permissions import require_role
 from core_app.tenancy import organization_for_member
 from jobs_app.models import Job
 
-from . import services
+from . import retrieval, services
 from .ingestion import uploads
 from .ingestion.validation import InvalidUpload
 from .models import (
@@ -39,11 +43,11 @@ from .serializers import (
     KnowledgeCustomerRestrictionSerializer,
     KnowledgeDocumentReleaseSerializer,
     KnowledgeDocumentSerializer,
+    KnowledgeSearchQuerySerializer,
     ProductSerializer,
     ReleaseSerializer,
     SubscriptionPlanSerializer,
 )
-
 SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS')
 
 
@@ -422,6 +426,42 @@ class DocumentScopedMixin(OrganizationScopedMixin):
         context = super().get_serializer_context()
         context['document'] = self.get_document()
         return context
+
+
+class KnowledgeSearchView(OrganizationScopedMixin, APIView):
+    """Shared hybrid evidence search for the team or a customer context."""
+
+    def get(self, request, org_id):
+        organization = self.get_organization()
+        serializer = KnowledgeSearchQuerySerializer(
+            data=request.query_params,
+            context={'organization': organization},
+        )
+        serializer.is_valid(raise_exception=True)
+        params = serializer.validated_data
+        if params.get('diagnostics'):
+            require_role(
+                request.user,
+                organization,
+                Membership.ROLE_KNOWLEDGE_MANAGER,
+            )
+        result = retrieval.search_knowledge(
+            organization,
+            params['q'],
+            release=params.get('release'),
+            customer_account=params.get('customer'),
+            customer_visible_only=params.get('audience') == 'customer',
+            limit=params.get('limit'),
+            include_diagnostics=params.get('diagnostics', False),
+        )
+        payload = {
+            'query': result.query,
+            'count': len(result.evidence),
+            'results': [item.as_dict() for item in result.evidence],
+        }
+        if result.diagnostics is not None:
+            payload['diagnostics'] = result.diagnostics
+        return Response(payload)
 
 
 def _document_response(document, request, organization, *, status_code):

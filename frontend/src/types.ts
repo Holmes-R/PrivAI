@@ -191,6 +191,28 @@ export interface DocumentStatus {
   } | null
 }
 
+export interface Evidence {
+  chunk_id: string
+  document_id: string
+  title: string
+  revision: number
+  text: string
+  score: number
+  page_number: number | null
+  section_title: string | null
+  start_offset: number | null
+  end_offset: number | null
+  classification: Classification
+  strategies: string[]
+}
+
+export interface KnowledgeSearchResponse {
+  query: string
+  count: number
+  results: Evidence[]
+  diagnostics?: Record<string, unknown>
+}
+
 export interface ReleaseRule {
   id: string
   document: string

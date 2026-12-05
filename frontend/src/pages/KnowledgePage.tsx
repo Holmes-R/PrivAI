@@ -15,6 +15,7 @@ import {
   useDocumentRevisions,
   useDocumentStatus,
   useDocuments,
+  useKnowledgeSearch,
   useOrgInvalidate,
   useReleaseRules,
   useReprocessDocument,
@@ -143,6 +144,8 @@ export function KnowledgePage() {
   })
 
   const uploadDocument = useUploadDocument(orgId)
+  const evidenceSearch = useKnowledgeSearch(orgId)
+  const [evidenceQuery, setEvidenceQuery] = useState('')
 
   if (isLoading || documents.isLoading) {
     return <LoadingPage />
@@ -182,6 +185,14 @@ export function KnowledgePage() {
   function submitArticle(event: FormEvent) {
     event.preventDefault()
     createDocument.mutate(form)
+  }
+
+  function submitEvidenceSearch(event: FormEvent) {
+    event.preventDefault()
+    const query = evidenceQuery.trim()
+    if (query.length >= 2) {
+      evidenceSearch.mutate({ query })
+    }
   }
 
   function submitUpload(event: FormEvent) {
@@ -244,6 +255,81 @@ export function KnowledgePage() {
             />
           </div>
         </form>
+      </Card>
+
+      <Card>
+        <div className="card-header">
+          <h2>Evidence search</h2>
+          <span className="mono quiet">hybrid</span>
+        </div>
+        <p className="quiet">
+          Searches approved, eligible passages across exact identifiers,
+          full-text and vector similarity. Use it to check what can ground a
+          draft.
+        </p>
+        <form onSubmit={submitEvidenceSearch} className="filter-form">
+          <TextInput
+            label="Search evidence"
+            value={evidenceQuery}
+            onChange={(event) => setEvidenceQuery(event.target.value)}
+            placeholder="error code, version or support question"
+          />
+          <div className="filter-actions">
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={
+                evidenceSearch.isPending || evidenceQuery.trim().length < 2
+              }
+            >
+              {evidenceSearch.isPending ? 'Searching…' : 'Search'}
+            </Button>
+          </div>
+        </form>
+        {evidenceSearch.isError ? (
+          <ErrorBanner message={errorMessage(evidenceSearch.error)} />
+        ) : null}
+        {evidenceSearch.data ? (
+          evidenceSearch.data.results.length === 0 ? (
+            <p className="quiet">No eligible passage matched this query.</p>
+          ) : (
+            <ul className="record-list">
+              {evidenceSearch.data.results.map((row) => (
+                <li key={row.chunk_id} className="stack">
+                  <div className="inline-record">
+                    <Link
+                      to={`/orgs/${orgId}/knowledge/${row.document_id}`}
+                      className="record-title"
+                    >
+                      {row.title}
+                    </Link>
+                    <span className="mono quiet">
+                      rev {row.revision}
+                      {row.page_number ? ` · p${row.page_number}` : ''} ·{' '}
+                      {row.score.toFixed(4)}
+                    </span>
+                  </div>
+                  {row.section_title ? (
+                    <p className="quiet">
+                      Section: {row.section_title}
+                    </p>
+                  ) : null}
+                  <p>{row.text}</p>
+                  <div className="button-row">
+                    {row.strategies.map((strategy) => (
+                      <Badge key={strategy} tone="info">
+                        {strategy}
+                      </Badge>
+                    ))}
+                    {row.classification === 'customer_visible' ? (
+                      <Badge tone="accent">Customer visible</Badge>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
       </Card>
 
       {documents.isError ? (

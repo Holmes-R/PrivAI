@@ -729,3 +729,40 @@ class KnowledgeCustomerRestrictionSerializer(
                 {'customer_account': 'This customer is already restricted.'}
             )
         return attrs
+
+
+class KnowledgeSearchQuerySerializer(serializers.Serializer):
+    """Validated parameters for the shared hybrid search service."""
+
+    q = serializers.CharField(
+        min_length=2, max_length=500, trim_whitespace=True
+    )
+    release = serializers.UUIDField(required=False, allow_null=True)
+    customer = serializers.UUIDField(required=False, allow_null=True)
+    audience = serializers.ChoiceField(
+        choices=['team', 'customer'], default='team'
+    )
+    limit = serializers.IntegerField(
+        min_value=1, max_value=50, required=False
+    )
+    diagnostics = serializers.BooleanField(default=False)
+
+    def validate_release(self, value):
+        if value is None:
+            return None
+        release = Release.objects.filter(
+            pk=value, product__organization=self.context.get('organization')
+        ).first()
+        if release is None:
+            raise serializers.ValidationError('Unknown release.')
+        return release
+
+    def validate_customer(self, value):
+        if value is None:
+            return None
+        customer = CustomerAccount.objects.filter(
+            pk=value, organization=self.context.get('organization')
+        ).first()
+        if customer is None:
+            raise serializers.ValidationError('Unknown customer.')
+        return customer

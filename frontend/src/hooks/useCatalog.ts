@@ -9,6 +9,7 @@ import type {
   DocumentRevision,
   DocumentStatus,
   KnowledgeDocument,
+  KnowledgeSearchResponse,
   Product,
   Release,
   ReleaseRule,
@@ -308,6 +309,34 @@ export function useReprocessDocument(orgId: string, documentId: string) {
     },
     onSuccess: async () => {
       await invalidate()
+    },
+  })
+}
+
+export interface KnowledgeSearchInput {
+  query: string
+  release?: string
+  customer?: string
+  audience?: 'team' | 'customer'
+  limit?: number
+}
+
+export function useKnowledgeSearch(orgId: string) {
+  return useMutation({
+    mutationFn: async (input: KnowledgeSearchInput) => {
+      const { data } = await api.get<KnowledgeSearchResponse>(
+        orgPath(orgId, 'knowledge/search/'),
+        {
+          params: {
+            q: input.query,
+            release: input.release || undefined,
+            customer: input.customer || undefined,
+            audience: input.audience ?? 'team',
+            limit: input.limit ?? 10,
+          },
+        },
+      )
+      return data
     },
   })
 }

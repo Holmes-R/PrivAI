@@ -251,6 +251,12 @@ JOB_POLL_INTERVAL_SECONDS = env_int('JOB_POLL_INTERVAL_SECONDS', 5)
 JOB_RETRY_BACKOFF_SECONDS = env_int('JOB_RETRY_BACKOFF_SECONDS', 5)
 JOB_RETRY_BACKOFF_MAX_SECONDS = env_int('JOB_RETRY_BACKOFF_MAX_SECONDS', 300)
 
+# --- Retrieval --------------------------------------------------------------
+RETRIEVAL_CANDIDATES = env_int('RETRIEVAL_CANDIDATES', 40)
+RETRIEVAL_FINAL_LIMIT = env_int('RETRIEVAL_FINAL_LIMIT', 10)
+RETRIEVAL_VECTOR_CANDIDATES = env_int('RETRIEVAL_VECTOR_CANDIDATES', 2000)
+RETRIEVAL_VECTOR_ENABLED = env_bool('RETRIEVAL_VECTOR_ENABLED', True)
+
 # --- Ingestion --------------------------------------------------------------
 # Long parser work runs in a subprocess so a pathological file can time out
 # without blocking the web process. Tests and debug shells may run inline.

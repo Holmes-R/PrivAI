@@ -87,6 +87,11 @@ urlpatterns = [
         name='document-upload',
     ),
     path(
+        'organizations/<uuid:org_id>/knowledge/search/',
+        views.KnowledgeSearchView.as_view(),
+        name='document-search',
+    ),
+    path(
         'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/',
         views.KnowledgeDocumentDetailView.as_view(),
         name='document-detail',

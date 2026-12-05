@@ -143,6 +143,12 @@ def process_revision(
             'no_text', 'No extractable text was found in the document.'
         )
 
+    # Manual articles and plain text have no real pagination; give their
+    # chunks page 1 so citations always have a stable source location.
+    if not extracted_pages:
+        extracted_pages = [{'page': 1, 'text': extracted}]
+        page_count = page_count or 1
+
     if worker:
         worker.heartbeat(45, 'Chunking text')
     chunks = chunk_text(
