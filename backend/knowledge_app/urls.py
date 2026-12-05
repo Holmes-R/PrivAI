@@ -107,6 +107,17 @@ urlpatterns = [
         name='document-archive',
     ),
     path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/revisions/',
+        views.KnowledgeDocumentRevisionListView.as_view(),
+        name='document-revision-list',
+    ),
+    path(
+        'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/revisions/'
+        '<int:revision>/',
+        views.KnowledgeDocumentRevisionDetailView.as_view(),
+        name='document-revision-detail',
+    ),
+    path(
         'organizations/<uuid:org_id>/knowledge/<uuid:document_id>/releases/',
         views.KnowledgeDocumentReleaseListCreateView.as_view(),
         name='document-release-list',

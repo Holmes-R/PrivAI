@@ -14,6 +14,7 @@ from .models import (
     CustomerAccount,
     CustomerEnvironment,
     DeploymentType,
+    DocumentRevision,
     KnowledgeCustomerRestriction,
     KnowledgeDocument,
     KnowledgeDocumentRelease,
@@ -506,6 +507,26 @@ class KnowledgeDocumentSerializer(
                 instance.customer_restrictions.all().delete()
         instance.refresh_from_db()
         return instance
+
+
+class DocumentRevisionSerializer(serializers.ModelSerializer):
+    """Read-only immutable revision, including extracted text for review."""
+
+    class Meta:
+        model = DocumentRevision
+        fields = [
+            'id',
+            'revision',
+            'file',
+            'file_size_bytes',
+            'content_hash',
+            'extracted_text',
+            'word_count',
+            'embedding_model',
+            'embedding_dimensions',
+            'created_at',
+        ]
+        read_only_fields = fields
 
 
 class KnowledgeDocumentReleaseSerializer(

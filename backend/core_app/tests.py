@@ -170,6 +170,51 @@ class LoginTests(APITestCase):
         )
 
 
+class SessionLoginTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user('session@example.com')
+
+    def test_csrf_endpoint_sets_cookie(self):
+        response = self.client.get('/api/v2/auth/csrf/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('csrftoken', response.cookies)
+
+    def test_session_login_requires_csrf_token(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient(enforce_csrf_checks=True)
+        response = client.post(
+            '/api/v2/auth/session/login/',
+            {
+                'email': 'session@example.com',
+                'password': 'CorrectHorse9Battery',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_session_login_succeeds_with_csrf_token(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient(enforce_csrf_checks=True)
+        client.get('/api/v2/auth/csrf/')
+        token = client.cookies['csrftoken'].value
+        response = client.post(
+            '/api/v2/auth/session/login/',
+            {
+                'email': 'session@example.com',
+                'password': 'CorrectHorse9Battery',
+            },
+            format='json',
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        me = client.get('/api/v2/auth/me/')
+        self.assertEqual(me.status_code, status.HTTP_200_OK)
+        self.assertEqual(me.data['user']['email'], 'session@example.com')
+
+
 class PasswordResetTests(APITestCase):
     def setUp(self):
         cache.clear()

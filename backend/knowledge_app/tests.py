@@ -593,6 +593,36 @@ class KnowledgeDocumentTests(KnowledgeApiTestCase):
         )
         self.assertEqual(len(response.data['results']), 2)
 
+    def test_revision_history_and_text_are_readable(self):
+        document = self.approve(self.create_article(content='One'))
+        self.client.patch(
+            self.url(f'knowledge/{document.id}/'),
+            {'content': 'Two'},
+            format='json',
+        )
+        response = self.client.get(
+            self.url(f'knowledge/{document.id}/revisions/')
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        revisions = [row['revision'] for row in response.data['results']]
+        self.assertEqual(revisions, [2, 1])
+
+        detail = self.client.get(
+            self.url(f'knowledge/{document.id}/revisions/1/')
+        )
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail.data['extracted_text'], 'One')
+        self.assertEqual(detail.data['embedding_dimensions'], 0)
+
+    def test_revision_history_is_tenant_scoped(self):
+        document = self.make_document(
+            organization=self.other_organization, owner=self.outsider
+        )
+        response = self.client.get(
+            self.url(f'knowledge/{document.id}/revisions/')
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
 
 class DocumentReleaseRuleTests(KnowledgeApiTestCase):
     def setUp(self):

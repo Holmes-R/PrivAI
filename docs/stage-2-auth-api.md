@@ -59,6 +59,7 @@ organization existence is never disclosed.
 | POST | `resend-verification/` | public | Re-issue verification email (no existence disclosure) |
 | POST | `login/` | public | Password login → JWT access + refresh |
 | POST | `session/login/` | public + CSRF | Browser session login |
+| GET | `csrf/` | public | Set the `csrftoken` cookie for the SPA |
 | POST | `logout/` | required | JWT clients discard tokens |
 | POST | `session/logout/` | required + CSRF | Destroy browser session |
 | POST | `password-reset/` | public | Email reset token (no existence disclosure) |

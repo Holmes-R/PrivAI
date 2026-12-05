@@ -4,7 +4,7 @@ from django.contrib.auth import login as session_login, logout as session_logout
 from django.contrib.auth.hashers import check_password, make_password
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -194,6 +194,22 @@ class SessionLogoutView(APIView):
     def post(self, request):
         session_logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class CsrfTokenView(APIView):
+    """Issue the CSRF cookie for cookie-authenticated browser clients.
+
+    The SPA calls this once on boot, before the first unsafe request. The
+    token itself is read from the non-HttpOnly ``csrftoken`` cookie and sent
+    back in the ``X-CSRFToken`` header.
+    """
+
+    authentication_classes = ()
+    permission_classes = (AllowAny,)
+
+    def get(self, request):
+        return Response({'detail': 'CSRF cookie set.'})
 
 
 # ---------------------------------------------------------------------------

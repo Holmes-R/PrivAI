@@ -22,6 +22,7 @@ urlpatterns = [
         name='session-login',
     ),
     path('auth/logout/', views.LogoutView.as_view(), name='logout'),
+    path('auth/csrf/', views.CsrfTokenView.as_view(), name='csrf'),
     path(
         'auth/session/logout/',
         views.SessionLogoutView.as_view(),

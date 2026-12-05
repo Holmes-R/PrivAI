@@ -35,6 +35,8 @@ receives **404**, never 403, so organization existence is not disclosed.
 | POST | `knowledge/<document_id>/approve/` | knowledge_manager |
 | POST | `knowledge/<document_id>/reject/` | knowledge_manager |
 | POST | `knowledge/<document_id>/archive/` | knowledge_manager |
+| GET | `knowledge/<document_id>/revisions/` | any member (list, newest first) |
+| GET | `knowledge/<document_id>/revisions/<revision>/` | any member |
 | GET/POST | `knowledge/<document_id>/releases/` | knowledge_manager |
 | GET/PATCH/PUT/DELETE | `knowledge/<document_id>/releases/<rule_id>/` | knowledge_manager |
 | GET/POST | `knowledge/<document_id>/customers/` | knowledge_manager |

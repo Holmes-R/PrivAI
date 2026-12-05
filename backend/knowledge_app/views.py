@@ -19,6 +19,7 @@ from .models import (
     CustomerAccount,
     CustomerEnvironment,
     DeploymentType,
+    DocumentRevision,
     KnowledgeCustomerRestriction,
     KnowledgeDocument,
     KnowledgeDocumentRelease,
@@ -30,6 +31,7 @@ from .serializers import (
     CustomerAccountSerializer,
     CustomerEnvironmentSerializer,
     DeploymentTypeSerializer,
+    DocumentRevisionSerializer,
     KnowledgeCustomerRestrictionSerializer,
     KnowledgeDocumentReleaseSerializer,
     KnowledgeDocumentSerializer,
@@ -471,4 +473,30 @@ class KnowledgeCustomerRestrictionDetailView(
     def get_queryset(self):
         return KnowledgeCustomerRestriction.objects.filter(
             document=self.get_document()
+        )
+
+
+class KnowledgeDocumentRevisionListView(
+    DocumentScopedMixin, generics.ListAPIView
+):
+    """Read-only revision history, newest first."""
+
+    serializer_class = DocumentRevisionSerializer
+
+    def get_queryset(self):
+        return DocumentRevision.objects.filter(
+            document=self.get_document()
+        ).order_by('-revision')
+
+
+class KnowledgeDocumentRevisionDetailView(
+    DocumentScopedMixin, generics.RetrieveAPIView
+):
+    serializer_class = DocumentRevisionSerializer
+
+    def get_object(self):
+        return get_object_or_404(
+            DocumentRevision,
+            document=self.get_document(),
+            revision=self.kwargs['revision'],
         )
