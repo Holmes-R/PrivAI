@@ -3,7 +3,9 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Django serves the built app at /app/ and the assets under /static/.
+  base: mode === 'production' ? '/static/frontend/' : '/',
   plugins: [react()],
   resolve: {
     alias: {
@@ -28,4 +30,4 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
   },
-})
+}))

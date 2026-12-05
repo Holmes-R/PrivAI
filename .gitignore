@@ -12,3 +12,5 @@ backend/media
 backend/chroma_db/
 stderr.txt
 stdout.txt
+frontend/node_modules/
+backend/static/frontend/

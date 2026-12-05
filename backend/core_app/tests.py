@@ -377,6 +377,41 @@ class HealthTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
+class SpaServingTests(APITestCase):
+    def test_missing_build_returns_503(self):
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as empty:
+            with patch('core_app.spa.finders.find', return_value=None):
+                with override_settings(STATIC_ROOT=empty):
+                    response = self.client.get('/app/')
+        self.assertEqual(response.status_code, 503)
+
+    def test_serves_built_index_for_client_routes(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp) / 'index.html'
+            index.write_text('<html><body>PrivAI</body></html>')
+            with patch(
+                'core_app.spa.finders.find', return_value=str(index)
+            ):
+                response = self.client.get('/app/orgs/123/knowledge')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Content-Type'], 'text/html')
+        body = b''.join(response.streaming_content)
+        self.assertIn(b'PrivAI', body)
+        self.assertEqual(response.headers['Cache-Control'], 'no-cache')
+
+    def test_root_redirects_to_the_app(self):
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.headers['Location'], '/app/')
+
+
 class InventoryHelperTests(APITestCase):
     def test_sha256_file_matches_hashlib(self):
         import hashlib

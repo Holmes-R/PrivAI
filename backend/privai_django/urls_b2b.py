@@ -4,6 +4,9 @@ from django.contrib import admin
 from django.db import connection
 from django.http import JsonResponse
 from django.urls import include, path
+from django.views.generic import RedirectView
+
+from core_app.spa import spa_index
 
 
 def health(request):
@@ -37,4 +40,11 @@ urlpatterns = [
     path('ready/', ready, name='ready'),
     path('api/v2/', include('core_app.urls')),
     path('api/v2/', include('knowledge_app.urls')),
+    path(
+        '',
+        RedirectView.as_view(url='/app/', permanent=False),
+        name='app-root',
+    ),
+    path('app/', spa_index, name='spa'),
+    path('app/<path:path>', spa_index, name='spa-route'),
 ]
