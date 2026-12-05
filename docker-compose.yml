@@ -45,11 +45,6 @@ services:
       timeout: 4s
       retries: 20
     restart: unless-stopped
-  release:
-    <<: *app
-    command: [python, backend/manage.py, migrate, --noinput]
-    depends_on:
-      sql: {condition: service_healthy}
   web:
     <<: *app
     ports: ["8000:8000"]
@@ -61,6 +56,15 @@ services:
       interval: 15s
       timeout: 5s
       retries: 6
+    restart: unless-stopped
+  web_b2b:
+    <<: *app
+    environment:
+      <<: *app-env
+      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    ports: ["8001:8000"]
+    depends_on:
+      release_b2b: {condition: service_completed_successfully}
     restart: unless-stopped
   worker:
     <<: *app
@@ -76,6 +80,29 @@ services:
       timeout: 10s
       retries: 3
     restart: unless-stopped
+  worker_b2b:
+    <<: *app
+    working_dir: /app/backend
+    environment:
+      <<: *app-env
+      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    command: [python, manage_b2b.py, run_worker, --queues=ingestion]
+    depends_on:
+      release_b2b: {condition: service_completed_successfully}
+    restart: unless-stopped
+  release:
+    <<: *app
+    command: [python, backend/manage.py, migrate, --noinput]
+    depends_on:
+      sql: {condition: service_healthy}
+  release_b2b:
+    <<: *app
+    environment:
+      <<: *app-env
+      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    command: [python, backend/manage_b2b.py, migrate, --noinput]
+    depends_on:
+      sql: {condition: service_healthy}
   sharepoint:
     <<: *app
     profiles: [sharepoint]
