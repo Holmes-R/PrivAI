@@ -4,6 +4,17 @@ on: [push, pull_request]
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: privai
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: privai
+        ports:
+          - 5432:5432
+    env:
+      DATABASE_URL: postgresql://privai:password@localhost:5432/privai
     defaults:
       run:
         working-directory: backend
@@ -17,12 +28,23 @@ jobs:
       - run: python -m pip install -r ../requirements-test.txt
       - name: Lint Django application
         run: ruff check .
-      - name: Django system checks
+      
+      # Legacy verification
+      - name: Django system checks (Legacy)
         run: DEBUG=True python manage.py check
-      - name: Migration drift
+      - name: Migration drift (Legacy)
         run: DEBUG=True python manage.py makemigrations --check --dry-run
-      - name: Fast tests
+      - name: Fast tests (Legacy)
         run: python manage.py test --exclude-tag=integration --exclude-tag=browser
+      
+      # B2B verification
+      - name: Django system checks (B2B)
+        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py check
+      - name: Migration drift (B2B)
+        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py makemigrations --check --dry-run
+      - name: Tests (B2B)
+        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app
+
       - name: Temporary Chroma integration
         run: python manage.py test --tag=integration
       - name: Browser session and rendering
