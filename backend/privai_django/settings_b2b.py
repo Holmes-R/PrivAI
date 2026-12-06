@@ -229,17 +229,33 @@ EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@privai.example.com')
 
 # --- Providers --------------------------------------------------------------
+DEMO_MODE = env_bool('DEMO_MODE', False)
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_EMBEDDING_MODEL = os.getenv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small')
 OPENAI_EMBEDDING_DIMENSIONS = env_int('OPENAI_EMBEDDING_DIMENSIONS', 1536)
 OPENAI_GENERATION_MODEL = os.getenv('OPENAI_GENERATION_MODEL', 'gpt-4o')
-GENERATION_PROVIDER = os.getenv(
-    'GENERATION_PROVIDER',
-    'auto' if OPENAI_API_KEY else 'deterministic',
-)
-GENERATION_MAX_OUTPUT_TOKENS = env_int(
-    'GENERATION_MAX_OUTPUT_TOKENS', 1200
-)
+
+GENERATION_PROVIDER = os.getenv('GENERATION_PROVIDER', 'auto')
+EMBEDDING_PROVIDER = os.getenv('EMBEDDING_PROVIDER', 'auto')
+
+# Validation
+ALLOWED_GENERATION_PROVIDERS = ['auto', 'openai', 'deterministic']
+ALLOWED_EMBEDDING_PROVIDERS = ['auto', 'openai', 'hashing']
+
+if GENERATION_PROVIDER not in ALLOWED_GENERATION_PROVIDERS:
+    raise ImproperlyConfigured(f'Unknown GENERATION_PROVIDER: {GENERATION_PROVIDER}')
+if EMBEDDING_PROVIDER not in ALLOWED_EMBEDDING_PROVIDERS:
+    raise ImproperlyConfigured(f'Unknown EMBEDDING_PROVIDER: {EMBEDDING_PROVIDER}')
+
+if not DEBUG and not DEMO_MODE:
+    if GENERATION_PROVIDER == 'deterministic':
+        raise ImproperlyConfigured('Deterministic generation is not allowed in production.')
+    if EMBEDDING_PROVIDER == 'hashing':
+        raise ImproperlyConfigured('Hashing embeddings are not allowed in production.')
+    if not OPENAI_API_KEY:
+        raise ImproperlyConfigured('OPENAI_API_KEY is required in production.')
+
+GENERATION_MAX_OUTPUT_TOKENS = env_int('GENERATION_MAX_OUTPUT_TOKENS', 1200)
 GENERATION_TIMEOUT_SECONDS = env_int('GENERATION_TIMEOUT_SECONDS', 45)
 GENERATION_MAX_ATTEMPTS = env_int('GENERATION_MAX_ATTEMPTS', 2)
 GENERATION_MAX_CONCURRENCY = env_int('GENERATION_MAX_CONCURRENCY', 2)
