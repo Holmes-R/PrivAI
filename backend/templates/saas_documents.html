@@ -188,44 +188,84 @@ function createDocumentCard(doc) {
         'empty': 'Empty'
     }[doc.state] || doc.state;
     
-    card.innerHTML = `
-        <div class="document-card-header">
-            <div class="document-icon">${doc.file_type}</div>
-            <div class="document-status ${statusClass}">${statusText}</div>
-        </div>
-        <h3 class="document-title">${escapeHtml(doc.title)}</h3>
-        <div class="document-meta-row">
-            <span>${doc.file_type.toUpperCase()}</span>
-            <span>•</span>
-            <span>${new Date(doc.created_at).toLocaleDateString()}</span>
-            ${doc.chunk_count ? `<span>•</span><span>${doc.chunk_count} chunks</span>` : ''}
-        </div>
-        ${doc.failure_reason ? `<p class="text-sm text-rose" style="margin-bottom: 12px;">${escapeHtml(doc.failure_reason)}</p>` : ''}
-        <div class="document-actions">
-            ${doc.active_revision !== null ? 
-                `<a href="/documents/${doc.id}/ask/" class="btn btn-primary" style="flex: 1;">
-                    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-                    </svg>
-                    Ask questions
-                </a>` :
-                `<button class="btn btn-secondary" style="flex: 1;" disabled>Indexing...</button>`
-            }
-            <button class="btn btn-secondary btn-icon" data-delete="${doc.id}" data-title="${escapeHtml(doc.title)}" title="Delete">
-                <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                </svg>
-            </button>
-        </div>
-    `;
+    // Header
+    const header = document.createElement('div');
+    header.className = 'document-card-header';
+    const icon = document.createElement('div');
+    icon.className = 'document-icon';
+    icon.textContent = doc.file_type;
+    const status = document.createElement('div');
+    status.className = `document-status ${statusClass}`;
+    status.textContent = statusText;
+    header.appendChild(icon);
+    header.appendChild(status);
+    card.appendChild(header);
     
-    // Attach delete handler
-    card.querySelector('[data-delete]').addEventListener('click', function() {
-        deleteTargetId = this.getAttribute('data-delete');
-        document.getElementById('deleteDocName').textContent = this.getAttribute('data-title');
+    // Title
+    const title = document.createElement('h3');
+    title.className = 'document-title';
+    title.textContent = doc.title;
+    card.appendChild(title);
+    
+    // Meta
+    const metaRow = document.createElement('div');
+    metaRow.className = 'document-meta-row';
+    const metaItems = [doc.file_type.toUpperCase(), new Date(doc.created_at).toLocaleDateString()];
+    if (doc.chunk_count) metaItems.push(`${doc.chunk_count} chunks`);
+    metaRow.textContent = metaItems.join(' • ');
+    card.appendChild(metaRow);
+    
+    // Failure reason
+    if (doc.failure_reason) {
+        const errorP = document.createElement('p');
+        errorP.className = 'text-sm text-rose';
+        errorP.style.marginBottom = '12px';
+        errorP.textContent = doc.failure_reason;
+        card.appendChild(errorP);
+    }
+    
+    // Actions
+    const actions = document.createElement('div');
+    actions.className = 'document-actions';
+    
+    if (doc.active_revision !== null) {
+        const askBtn = document.createElement('a');
+        askBtn.href = `/documents/${doc.id}/ask/`;
+        askBtn.className = 'btn btn-primary';
+        askBtn.style.flex = '1';
+        askBtn.innerHTML = `
+            <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+            Ask questions
+        `;
+        actions.appendChild(askBtn);
+    } else {
+        const indexBtn = document.createElement('button');
+        indexBtn.className = 'btn btn-secondary';
+        indexBtn.style.flex = '1';
+        indexBtn.disabled = true;
+        indexBtn.textContent = 'Indexing...';
+        actions.appendChild(indexBtn);
+    }
+    
+    const deleteBtn = document.createElement('button');
+    deleteBtn.className = 'btn btn-secondary btn-icon';
+    deleteBtn.title = 'Delete';
+    deleteBtn.innerHTML = `
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+        </svg>
+    `;
+    deleteBtn.addEventListener('click', function() {
+        deleteTargetId = doc.id;
+        document.getElementById('deleteDocName').textContent = doc.title;
         document.getElementById('deleteModal').style.display = 'flex';
     });
+    actions.appendChild(deleteBtn);
+    
+    card.appendChild(actions);
     
     return card;
 }

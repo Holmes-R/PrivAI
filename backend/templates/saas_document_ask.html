@@ -95,14 +95,26 @@ async function loadDocument() {
     document.getElementById('docIcon').textContent = doc.file_type;
     document.getElementById('docTitle').textContent = doc.title;
     
-    const meta = [];
-    meta.push(doc.file_type.toUpperCase());
-    meta.push(new Date(doc.created_at).toLocaleDateString());
-    if (doc.chunk_count) meta.push(`${doc.chunk_count} chunks indexed`);
-    document.getElementById('docMeta').innerHTML = meta.join(' <span>•</span> ');
+    const docMeta = document.getElementById('docMeta');
+    docMeta.textContent = '';
+    const metaItems = [doc.file_type.toUpperCase(), new Date(doc.created_at).toLocaleDateString()];
+    if (doc.chunk_count) metaItems.push(`${doc.chunk_count} chunks indexed`);
+    
+    metaItems.forEach((item, index) => {
+        if (index > 0) {
+            const separator = document.createElement('span');
+            separator.textContent = ' • ';
+            docMeta.appendChild(separator);
+        }
+        const span = document.createElement('span');
+        span.textContent = item;
+        docMeta.appendChild(span);
+    });
     
     // Status
     const statusDiv = document.getElementById('docStatus');
+    statusDiv.textContent = '';
+    
     const statusClass = {
         'ready': 'ready',
         'processing': 'processing',
@@ -117,10 +129,17 @@ async function loadDocument() {
         'empty': 'Empty'
     }[doc.state] || doc.state;
     
-    statusDiv.innerHTML = `<span class="document-status ${statusClass}">${statusText}</span>`;
+    const statusSpan = document.createElement('span');
+    statusSpan.className = `document-status ${statusClass}`;
+    statusSpan.textContent = statusText;
+    statusDiv.appendChild(statusSpan);
     
     if (doc.failure_reason) {
-        statusDiv.innerHTML += `<p class="text-sm text-rose" style="margin-top: 8px;">${escapeHtml(doc.failure_reason)}</p>`;
+        const errorP = document.createElement('p');
+        errorP.className = 'text-sm text-rose';
+        errorP.style.marginTop = '8px';
+        errorP.textContent = doc.failure_reason;
+        statusDiv.appendChild(errorP);
     }
     
     documentReady = doc.active_revision !== null;
