@@ -146,34 +146,65 @@ function renderHistory() {
     const container = document.getElementById('chatHistory');
     const emptyState = document.getElementById('emptyState');
     
+    container.innerHTML = '';
+    
     if (chatHistory.length === 0) {
-        container.innerHTML = '';
         emptyState.style.display = 'block';
         return;
     }
     
     emptyState.style.display = 'none';
-    container.innerHTML = chatHistory.map(entry => `
-        <div class="chat-message">
-            <div class="chat-question">${escapeHtml(entry.question)}</div>
-            <div class="chat-answer">
-                <p>${escapeHtml(entry.answer)}</p>
-                ${entry.sources && entry.sources.length > 0 ? `
-                    <div class="chat-sources">
-                        <div class="chat-sources-title">${entry.sources.length} sources</div>
-                        <div class="source-list">
-                            ${entry.sources.map(s => `
-                                <div class="source-item">
-                                    <div class="source-title">${escapeHtml(s.title)}</div>
-                                    <div class="source-meta">${s.page ? `Page ${s.page}` : ''} ${s.section ? s.section : ''}</div>
-                                </div>
-                            `).join('')}
-                        </div>
-                    </div>
-                ` : ''}
-            </div>
-        </div>
-    `).join('');
+    
+    chatHistory.forEach(entry => {
+        const messageDiv = document.createElement('div');
+        messageDiv.className = 'chat-message';
+        
+        const questionDiv = document.createElement('div');
+        questionDiv.className = 'chat-question';
+        questionDiv.textContent = entry.question;
+        messageDiv.appendChild(questionDiv);
+        
+        const answerDiv = document.createElement('div');
+        answerDiv.className = 'chat-answer';
+        const answerP = document.createElement('p');
+        answerP.textContent = entry.answer;
+        answerDiv.appendChild(answerP);
+        messageDiv.appendChild(answerDiv);
+        
+        if (entry.sources && entry.sources.length > 0) {
+            const sourcesDiv = document.createElement('div');
+            sourcesDiv.className = 'chat-sources';
+            
+            const titleDiv = document.createElement('div');
+            titleDiv.className = 'chat-sources-title';
+            titleDiv.textContent = `${entry.sources.length} sources`;
+            sourcesDiv.appendChild(titleDiv);
+            
+            const listDiv = document.createElement('div');
+            listDiv.className = 'source-list';
+            
+            entry.sources.forEach(s => {
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'source-item';
+                
+                const sTitle = document.createElement('div');
+                sTitle.className = 'source-title';
+                sTitle.textContent = s.title;
+                itemDiv.appendChild(sTitle);
+                
+                const sMeta = document.createElement('div');
+                sMeta.className = 'source-meta';
+                sMeta.textContent = [s.page ? `Page ${s.page}` : '', s.section ? s.section : ''].filter(Boolean).join(' ');
+                itemDiv.appendChild(sMeta);
+                
+                listDiv.appendChild(itemDiv);
+            });
+            sourcesDiv.appendChild(listDiv);
+            answerDiv.appendChild(sourcesDiv);
+        }
+        
+        container.appendChild(messageDiv);
+    });
 }
 
 // Ask question
