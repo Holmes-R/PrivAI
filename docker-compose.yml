@@ -13,7 +13,7 @@ x-app: &app
 
 services:
   sql:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: privai
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
@@ -87,6 +87,16 @@ services:
       <<: *app-env
       DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
     command: [python, manage_b2b.py, run_worker, --queues=ingestion]
+    depends_on:
+      release_b2b: {condition: service_completed_successfully}
+    restart: unless-stopped
+  worker_b2b_cleanup:
+    <<: *app
+    working_dir: /app/backend
+    environment:
+      <<: *app-env
+      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    command: [python, manage_b2b.py, run_worker, --queues=cleanup]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
     restart: unless-stopped
