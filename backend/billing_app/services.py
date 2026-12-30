@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
-from .models import QuotaReservation, Subscription, PlanLimits
+from .models import QuotaReservation, Subscription
 
 def reserve_quota(organization, resource_type, amount, reference_type=None, reference_id=None):
     """Atomically reserve quota for a resource."""
@@ -17,9 +16,7 @@ def reserve_quota(organization, resource_type, amount, reference_type=None, refe
         
         if not subscription:
             raise Exception("No active subscription")
-            
-        limits = subscription.limits
-        
+
         # 2. Basic check (simplified for this stage)
         # In a real impl, compare current usage + reservation against limits
         

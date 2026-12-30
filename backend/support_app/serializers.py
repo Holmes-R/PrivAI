@@ -489,24 +489,3 @@ class KnowledgeGapSerializer(serializers.ModelSerializer):
         model = KnowledgeGap
         fields = '__all__'
 
-
-class AgentFeedbackSerializer(serializers.ModelSerializer):
-    knowledge_gap = serializers.PrimaryKeyRelatedField(
-        queryset=KnowledgeGap.objects.none(),
-        required=False,
-        allow_null=True,
-    )
-
-    class Meta:
-        model = AgentFeedback
-        fields = ['id', 'feedback_type', 'comment', 'knowledge_gap', 'created_at']
-        read_only_fields = ['id', 'created_at']
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        organization = self.context.get('organization')
-        if organization is not None:
-            self.fields['knowledge_gap'].queryset = KnowledgeGap.objects.filter(
-                organization=organization
-            )
-

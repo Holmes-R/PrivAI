@@ -8,7 +8,7 @@ djangorestframework==3.15.2
 djangorestframework-simplejwt==5.5.1
 
 # Database & Storage
-psycopg[binary]==3.2.3
+psycopg[binary]==3.3.11
 pgvector==0.3.6
 django-storages[s3]==1.14.6
 
@@ -16,14 +16,14 @@ django-storages[s3]==1.14.6
 # Will implement custom durable job queue
 
 # AI & Embeddings
-openai==1.54.4
+openai==2.43.0
 tiktoken==0.8.0
 
 # Document Processing
 docling==2.9.3
 docling-core==2.4.3
 pdfplumber==0.11.10
-pdfminer.six==20240706
+pdfminer.six==20260107
 python-docx==1.1.2
 markdown==3.7
 
@@ -50,3 +50,6 @@ python-dateutil==2.9.0.post0
 
 # CORS (for development API proxy)
 django-cors-headers==4.6.0
+
+# API schema
+drf-spectacular==0.28.0

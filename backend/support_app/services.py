@@ -1,5 +1,5 @@
 from django.db import transaction
-from .models import ChangeImpactReview, ChangeImpactItem, KnowledgeDocument
+from .models import ChangeImpactReview
 
 def trigger_impact_review(document, old_revision, new_revision):
     """Trigger an impact review for source document changes."""

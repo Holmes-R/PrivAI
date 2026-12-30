@@ -20,27 +20,18 @@
 | Extraction | pdfplumber/pdfminer.six; python-docx |
 | Original files | Django filesystem storage or django-storages S3 backend |
 | Browser | Django templates, custom CSS/JavaScript; older templates use vendored Bootstrap and markdown-it |
-| Verification | Django test runner, Ruff 0.14.6, Playwright 1.56.0 |
+| Verification | Python 3.11; Django test runner, Ruff 0.14.6, Playwright 1.56.0; Node 20 frontend with ESLint 9 flat config, TypeScript, Vite |
 | Alternative engine | `backend/vector_engine/`: FastAPI/Uvicorn, python-jose, Google GenAI SDK; not launched by current deployment files |
 
-- Dependencies: `requirements.txt`; test dependencies use its constraints through `requirements-test.txt` and omit neural model runtimes.
-- `openai` is installed, but no use was found in the application source. Active Django Gemini generation does not use the installed Google SDK.
+- Dependencies: `requirements.txt` pins runtime (including `drf-spectacular`, `psycopg[binary]`); `requirements-test.txt` explicitly pins CI/test packages (including B2B/API/PostgreSQL) and omits neural model runtimes; `requirements-dev.txt` aligns shared Ruff/Playwright pins and Django stubs.
+- `openai` is used by the B2B embeddings and support-draft providers. Legacy Gemini generation calls REST through `requests` rather than the installed Google SDK.
 
 ### B2B SaaS product (in progress)
 
-- Runs beside the legacy app on `privai_django/settings_b2b.py` (entry point
-  `backend/manage_b2b.py`); `AUTH_USER_MODEL = 'core_app.User'`; legacy apps
-  and their migrations are excluded there.
-- New apps: `core_app` (identity, organizations, memberships), `knowledge_app`,
-  `support_app`, `billing_app`, `jobs_app`, `migration_app`. Legacy apps remain
-  on `privai_django.settings` and `privai_django/urls.py`.
-- The new product uses a PostgreSQL-backed job queue and OpenAI providers;
-  Celery, Redis, ChromaDB, and local model runtimes are legacy-only.
-  `privai_django/__init__.py` imports Celery lazily so B2B settings load
-  without Celery installed.
-- B2B runtime deps added to `requirements.txt` / `requirements-test.txt`:
-  `django-cors-headers`, `argon2-cffi`, `stripe`. `requirements.lock` also lists
-  planned pgvector/OpenAI/Docling pins.
+- Runs beside the legacy app on `privai_django/settings_b2b.py` (entry point `backend/manage_b2b.py`); `AUTH_USER_MODEL = 'core_app.User'`; legacy apps and their migrations are excluded there.
+- New apps: `core_app` (identity, organizations, memberships), `knowledge_app`, `support_app`, `billing_app`, `jobs_app`, `migration_app`. Legacy apps remain on `privai_django.settings` and `privai_django/urls.py`.
+- The new product uses a PostgreSQL-backed job queue and OpenAI providers; Celery, Redis, ChromaDB, and local model runtimes are legacy-only. `privai_django/__init__.py` imports Celery lazily so B2B settings load without Celery installed.
+- B2B runtime deps in `requirements.txt` / `requirements-test.txt`: `django-cors-headers`, `argon2-cffi`, `stripe`, `drf-spectacular`, `psycopg[binary]`. `requirements.lock` records the B2B snapshot; shared pins match `requirements.txt`.
 - Migration tooling lives in `migration_app` and `legacy_import`; see
   `docs/legacy-inventory.md` and `docs/legacy-migration.md`.
 
@@ -81,17 +72,29 @@ python -m pip install -r requirements-test.txt
 
 ### CI checks and tests
 
-- Run the following from `backend/` with test dependencies installed; these match `.github/workflows/`.
+- `.github/workflows/verify.yml` runs on Python 3.11 with a PostgreSQL 16 + pgvector service, installs `requirements-test.txt` (including `drf-spectacular` and `psycopg[binary]`), verifies `pip check`, and runs legacy and B2B Django check, migration-drift, and test commands as separate steps. `.github/workflows/frontend.yml` runs on Node 20 with `npm ci`, lint, type-check, and build.
 - Use isolated test configuration: `.env`/environment can otherwise select external SQL or services. Tests and benchmarks can write data/files.
 
 ```bash
+# From backend/
 ruff check .
+# Legacy
 DEBUG=True python manage.py check
 DEBUG=True python manage.py makemigrations --check --dry-run
-python manage.py test --exclude-tag=integration --exclude-tag=browser
-python manage.py test --tag=integration
+python manage.py test privai_django auth_app document_app feedback_app frontend_app --exclude-tag=integration --exclude-tag=browser
+python manage.py test document_app --tag=integration
 python -m playwright install --with-deps chromium --only-shell
-python manage.py test --tag=browser
+python manage.py test frontend_app --tag=browser
+# B2B
+DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py check
+DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py makemigrations --check --dry-run
+DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app --exclude-tag=browser
+DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app.test_browser --tag=browser
+# From frontend/ (Node 20)
+npm ci
+npm run lint
+npm run type-check
+npm run build
 ```
 
 | Additional task | Command from `backend/` |
@@ -109,7 +112,7 @@ python manage.py test --tag=browser
 | Metrics snapshot | `python manage.py document_metrics` |
 
 - Hybrid evaluation/benchmark and lexical backfill require PostgreSQL; use disposable databases. Cloud verification requires `ALLOW_CLOUD_GENERATION=True`, `GEMINI_MODEL`, and `GEMINI_API_KEY`.
-- No formatter command or repository-wide formatting policy is configured; CI invokes Ruff lint only.
+- No Python formatter command or repository-wide formatting policy is configured; CI invokes Ruff lint plus frontend ESLint, `tsc`, and Vite build.
 
 ### B2B product commands (run from `backend/`)
 
@@ -128,7 +131,7 @@ python manage.py reindex_knowledge --dry-run     # rebuild embeddings from origi
 python manage.py recover_drafts                  # settle crashed draft generations
 ```
 
-- An unlabelled `manage.py test` also discovers legacy app tests, which 404 under the B2B URLconf; list the B2B apps explicitly. The end-to-end migration test seeds a synthetic SQLite legacy schema; real PostgreSQL discovery still needs a PostgreSQL run.
+- Unlabelled test discovery crosses app families: legacy settings fail to import B2B test models, while legacy app tests 404 under the B2B URLconf. List legacy apps for legacy tests and B2B apps for B2B tests. CI provisions PostgreSQL 16 + pgvector and sets `DATABASE_URL`; the end-to-end migration test also seeds a synthetic legacy schema locally.
 - Stages 4–6 are documented in `docs/stage-4-ingestion.md`, `docs/stage-5-retrieval.md` and `docs/stage-6-drafting.md`; tests live in `knowledge_app.test_ingestion`, `jobs_app.tests`, `knowledge_app.test_retrieval` and `support_app.tests`.
 
 ## 3. Architecture & Directory Structure
@@ -142,8 +145,7 @@ python manage.py recover_drafts                  # settle crashed draft generati
 
 ```text
 PrivAI/
-├── AGENTS.md
-├── README.md / requirements*.txt / ruff.toml / .env.example
+├── AGENTS.md / README.md / requirements*.txt / ruff.toml / .env.example
 ├── Dockerfile / docker-compose.yml / docker-entrypoint.sh / Procfile / render.yaml
 ├── .github/workflows/             # CI commands
 ├── docs/                         # SharePoint, retrieval, hybrid search, performance
@@ -234,18 +236,13 @@ PrivAI/
 
 ## 6. Open Questions / Unverified
 
-- Which frontend is intended? Active SaaS pages omit older cloud/workspace/citation/retry controls; `frontend_app/test_browser.py` expects older selectors such as “Upload New” and `#uploadSubmitBtn`; the current browser-suite outcome is unverified. Active `saas_document_ask.html` inserts unescaped source sections into HTML, and `saas_documents.html` uses text-context escaping inside a quoted title attribute; runtime impact has not been exercised.
+- Which legacy frontend is intended? Active SaaS pages omit older cloud/workspace/citation/retry controls; `frontend_app/test_browser.py` expects older selectors such as “Upload New” and `#uploadSubmitBtn`; the local browser-suite outcome is unverified.
 - Email ownership: registration/profile edits do not verify mailboxes, while invitation acceptance checks account email plus invitation secret. Required identity assurance needs clarification.
 - Is the alternative FastAPI engine still supported? Deployment files do not launch it, and its access/provider behavior differs from Django; do not assume equivalent security semantics.
 - Local model provisioning/persistence, real provider availability, and production capacity have not been verified. Docker build does not provision generation weights.
-- CI does not provision PostgreSQL; full-text/GIN behavior needs separate PostgreSQL verification. Published synthetic benchmark numbers are not production neural-model/service measurements.
+- CI provisions PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`) and sets `DATABASE_URL` for Django verification; SQLite remains the local default. Published synthetic benchmark numbers are not production neural-model/service measurements.
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification. No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- B2B checks, migrations, 185 app tests, and the end-to-end legacy import test
-  pass on SQLite with a temporary Python 3.14 venv. The project targets Python
-  3.11; PostgreSQL/pgvector concurrency, OpenAI/Docling, Stripe, email delivery,
-  and S3 remain unverified in this environment.
-- The Stage 3 catalog API and the React app under `frontend/` are implemented
-  and tested; Stage 4 upload and Stage 6 case/draft UI live in
-  `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`).
-- The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); no database has applied them yet, so they are not immutable released migrations.
+- Legacy checks, migration drift, 90 unit tests (3 skipped), 5 integration tests, and B2B checks, migration drift, and 189 app tests pass on Python 3.11 with a fresh `requirements-test.txt` install and SQLite. PostgreSQL/pgvector concurrency, OpenAI/Docling, Stripe, email delivery, and S3 remain unverified locally.
+- The React app under `frontend/` is implemented and tested; upload and case/draft UI live in `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`). Frontend lint, type-check, and build pass with Node 20.
+- The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); they are not immutable released migrations, so reset disposable B2B databases when changing them.

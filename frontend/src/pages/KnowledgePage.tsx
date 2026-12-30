@@ -59,7 +59,7 @@ const STATUS_OPTIONS = [
   { value: 'archived', label: 'Archived' },
 ]
 
-export function statusTone(status: ApprovalStatus) {
+function statusTone(status: ApprovalStatus) {
   switch (status) {
     case 'approved':
       return 'success' as const

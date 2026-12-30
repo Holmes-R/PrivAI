@@ -20,12 +20,9 @@ from core_app.tenancy import organization_for_member
 
 from . import generation
 from .models import (
-    AgentFeedback,
     CaseMessage,
     ChangeImpactReview,
     Draft,
-    DraftCitation,
-    DraftClaim,
     KnowledgeGap,
     Macro,
     SavedAnswer,
