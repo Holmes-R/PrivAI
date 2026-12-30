@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 
+from billing_app import services as billing_services
 from jobs_app import queue as job_queue
 from jobs_app.models import Job
 
@@ -70,11 +71,18 @@ def create_uploaded_document(
     validated = validate_upload(upload, declared_type=declared_type)
     content_hash, size = _hash_upload(upload)
     document_id = uuid.uuid4()
-    filename = upload.name or 'original'
-    stored_name = save_original(
-        upload, organization.id, document_id, 1, filename
+    reservations = billing_services.reserve_document_reservations(
+        organization,
+        document_id,
+        is_new_document=True,
+        storage_bytes=size,
     )
+    filename = upload.name or 'original'
+    stored_name = None
     try:
+        stored_name = save_original(
+            upload, organization.id, document_id, 1, filename
+        )
         with transaction.atomic():
             document = KnowledgeDocument.objects.create(
                 id=document_id,
@@ -99,6 +107,7 @@ def create_uploaded_document(
             )
             document.revision = 1
             document.save(update_fields=['revision', 'updated_at'])
+            billing_services.settle_quotas(reservations)
             job_queue.enqueue(
                 organization,
                 Job.TYPE_INGEST_DOCUMENT,
@@ -109,7 +118,12 @@ def create_uploaded_document(
                 dedupe_key=dedupe_key or f'ingest:{revision.id}',
             )
     except Exception:
-        delete_original(stored_name)
+        if stored_name:
+            try:
+                delete_original(stored_name)
+            except Exception:
+                pass
+        billing_services.release_quotas(reservations)
         raise
     return document, revision
 
@@ -133,12 +147,27 @@ def add_uploaded_revision(document, upload, *, declared_type=None):
         or 0
     )
     next_revision = latest + 1
-    stored_name = save_original(
-        upload, document.organization_id, document.id, next_revision, upload.name
+    revision_id = uuid.uuid4()
+    reservations = billing_services.reserve_document_reservations(
+        document.organization,
+        document.id,
+        is_new_document=False,
+        storage_bytes=size,
+        storage_reference_type='document_revision',
+        storage_reference_id=revision_id,
     )
+    stored_name = None
     try:
+        stored_name = save_original(
+            upload,
+            document.organization_id,
+            document.id,
+            next_revision,
+            upload.name,
+        )
         with transaction.atomic():
             revision = DocumentRevision.objects.create(
+                id=revision_id,
                 document=document,
                 revision=next_revision,
                 file=stored_name,
@@ -163,6 +192,7 @@ def add_uploaded_revision(document, upload, *, declared_type=None):
                     'updated_at',
                 ]
             )
+            billing_services.settle_quotas(reservations)
             job_queue.enqueue(
                 document.organization,
                 Job.TYPE_INGEST_DOCUMENT,
@@ -173,7 +203,12 @@ def add_uploaded_revision(document, upload, *, declared_type=None):
                 dedupe_key=f'ingest:{revision.id}',
             )
     except Exception:
-        delete_original(stored_name)
+        if stored_name:
+            try:
+                delete_original(stored_name)
+            except Exception:
+                pass
+        billing_services.release_quotas(reservations)
         raise
     return document, revision
 

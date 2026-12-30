@@ -170,11 +170,13 @@ class QuotaReservation(models.Model):
     RESOURCE_GENERATION = 'generation'
     RESOURCE_STORAGE = 'storage'
     RESOURCE_DOCUMENT = 'document'
+    RESOURCE_SEAT = 'seat'
     
     RESOURCE_CHOICES = [
         (RESOURCE_GENERATION, 'Generation'),
         (RESOURCE_STORAGE, 'Storage'),
         (RESOURCE_DOCUMENT, 'Document'),
+        (RESOURCE_SEAT, 'Seat'),
     ]
     
     STATUS_RESERVED = 'reserved'
@@ -212,6 +214,21 @@ class QuotaReservation(models.Model):
             models.Index(
                 fields=['organization', 'status', 'created_at'],
                 name='quota_org_status_created_idx'
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    'organization',
+                    'resource_type',
+                    'reference_type',
+                    'reference_id',
+                ],
+                condition=models.Q(
+                    reference_id__isnull=False,
+                    status__in=['reserved', 'settled'],
+                ),
+                name='quota_unique_active_reference',
             ),
         ]
     

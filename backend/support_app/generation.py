@@ -13,6 +13,7 @@ import json
 import re
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -20,6 +21,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from billing_app import services as billing_services
+from billing_app.models import QuotaReservation
 from knowledge_app.eligibility import eligible_documents
 from knowledge_app.models import DocumentChunk, KnowledgeDocument
 from knowledge_app.retrieval import search_knowledge
@@ -260,7 +263,7 @@ def _evidence_inputs(evidence):
 
 def _build_draft(
     case,
-    *, draft_type, user, idempotency_key, evidence, question, release,
+    *, draft_id, draft_type, user, idempotency_key, evidence, question, release,
     customer_visible_only, retrieval_latency_ms=None,
 ):
     with transaction.atomic():
@@ -273,6 +276,7 @@ def _build_draft(
             or 0
         )
         draft = Draft.objects.create(
+            id=draft_id,
             case=locked_case,
             version=last_version + 1,
             idempotency_key=idempotency_key,
@@ -297,7 +301,9 @@ def _build_draft(
     return draft
 
 
-def _finalize(draft, generation_output, parsed, evidence, started):
+def _finalize(
+    draft, generation_output, parsed, evidence, started, reservation=None
+):
     by_number = {}
     for number, item in enumerate(evidence, start=1):
         by_number[number] = item
@@ -406,6 +412,10 @@ def _finalize(draft, generation_output, parsed, evidence, started):
             offset += len(claim['text']) + 1
         if claim_rows:
             DraftClaim.objects.bulk_create(claim_rows)
+        if reservation is not None:
+            billing_services.settle_quota(
+                reservation.pk, reservation.amount_reserved
+            )
     return fresh
 
 
@@ -454,17 +464,30 @@ def generate_draft(
         if existing is not None:
             return existing
 
-    draft = _build_draft(
-        case,
-        draft_type=draft_type,
-        user=user,
-        idempotency_key=idempotency_key,
-        evidence=evidence,
-        question=question,
-        release=release,
-        customer_visible_only=customer_visible_only,
-        retrieval_latency_ms=retrieval_ms,
+    draft_id = uuid.uuid4()
+    reservation = billing_services.reserve_quota(
+        case.organization,
+        QuotaReservation.RESOURCE_GENERATION,
+        1,
+        reference_type='draft',
+        reference_id=draft_id,
     )
+    try:
+        draft = _build_draft(
+            case,
+            draft_id=draft_id,
+            draft_type=draft_type,
+            user=user,
+            idempotency_key=idempotency_key,
+            evidence=evidence,
+            question=question,
+            release=release,
+            customer_visible_only=customer_visible_only,
+            retrieval_latency_ms=retrieval_ms,
+        )
+    except Exception:
+        billing_services.release_quota(reservation.pk)
+        raise
 
     generation_input = GenerationInput(
         draft_type=draft_type,
@@ -512,13 +535,23 @@ def generate_draft(
                     'generation_latency_ms', 'updated_at',
                 ]
             )
+        billing_services.release_quota(reservation.pk)
         return fresh
+    except Exception:
+        billing_services.release_quota(reservation.pk)
+        raise
     finally:
         if acquired:
             slots.release()
 
     parsed = parse_generation_output(output.text)
-    return _finalize(draft, output, parsed, evidence, started)
+    try:
+        return _finalize(
+            draft, output, parsed, evidence, started, reservation=reservation
+        )
+    except Exception:
+        billing_services.release_quota(reservation.pk)
+        raise
 
 
 def discover_interrupted_drafts(*, older_than_minutes=10):
@@ -550,6 +583,12 @@ def discover_interrupted_drafts(*, older_than_minutes=10):
                 'status', 'provider_outcome', 'error_code',
                 'escalation_needed', 'escalation_reason', 'updated_at',
             ]
+        )
+        billing_services.release_reference(
+            draft.case.organization_id,
+            QuotaReservation.RESOURCE_GENERATION,
+            'draft',
+            draft.id,
         )
         updated += 1
     return updated

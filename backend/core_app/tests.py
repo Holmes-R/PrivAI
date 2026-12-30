@@ -8,6 +8,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from billing_app.models import PlanLimits, Subscription
+
 from . import services
 from .models import (
     EmailVerification,
@@ -27,6 +29,26 @@ def make_user(email, password='CorrectHorse9Battery', verified=True):
         user.is_active = True
         user.save(update_fields=['email_verified_at', 'is_active'])
     return user
+
+
+def add_subscription(organization, *, seats=100, documents=1000, generations=1000):
+    now = timezone.now()
+    subscription = Subscription.objects.create(
+        organization=organization,
+        stripe_subscription_id=f'sub-{organization.id}',
+        stripe_price_id='price-test',
+        status=Subscription.STATUS_ACTIVE,
+        current_period_start=now,
+        current_period_end=now + timedelta(days=30),
+    )
+    PlanLimits.objects.create(
+        subscription=subscription,
+        max_agent_seats=seats,
+        max_storage_bytes=100 * 1024 * 1024,
+        max_documents=documents,
+        monthly_generation_allowance=generations,
+    )
+    return subscription
 
 
 class RegistrationTests(APITestCase):
@@ -294,6 +316,7 @@ class MembershipTests(APITestCase):
             user=self.agent,
             role=Membership.ROLE_SUPPORT_AGENT,
         )
+        add_subscription(self.organization)
         self.client.force_authenticate(self.owner)
 
     def test_agent_cannot_invite(self):
@@ -331,6 +354,7 @@ class InvitationTests(APITestCase):
         cache.clear()
         self.owner = make_user('owner3@example.com')
         self.organization = services.create_organization('Invite Co', self.owner)
+        add_subscription(self.organization)
 
     def test_invitation_requires_matching_email(self):
         invitation = services.invite_member(

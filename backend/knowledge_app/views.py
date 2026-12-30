@@ -627,7 +627,27 @@ class KnowledgeDocumentPurgeView(DocumentScopedMixin, APIView):
             Membership.ROLE_KNOWLEDGE_MANAGER,
         )
         document = self.get_document()
+        organization = document.organization
+        was_archived = (
+            document.approval_status == KnowledgeDocument.APPROVAL_ARCHIVED
+        )
+        stored_bytes = sum(
+            document.revisions.values_list('file_size_bytes', flat=True)
+        )
         document.delete()
+        from billing_app import services as billing_services
+        from billing_app.models import UsageRecord
+
+        if stored_bytes:
+            billing_services.record_usage_delta(
+                organization,
+                UsageRecord.METRIC_STORAGE_BYTES,
+                -stored_bytes,
+            )
+        if not was_archived:
+            billing_services.record_usage_delta(
+                organization, UsageRecord.METRIC_DOCUMENTS, -1
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

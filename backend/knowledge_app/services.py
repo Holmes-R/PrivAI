@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 
 from django.db import transaction
 from django.utils import timezone
+
+from billing_app import services as billing_services
 
 from core_app.errors import CONFLICT, VALIDATION_ERROR, ApiError
 
@@ -30,41 +33,56 @@ def create_document_revision(document, content):
         'revision', flat=True
     ).first()
     next_revision = (latest or 0) + 1
-    with transaction.atomic():
-        revision = DocumentRevision.objects.create(
-            document=document,
-            revision=next_revision,
-            file='',
-            file_size_bytes=len(encoded),
-            content_hash=content_hash,
-            extracted_text=content,
-            word_count=len(content.split()),
-            status=DocumentRevision.STATUS_PENDING,
-            # The ingestion pipeline records the real model and dimensions.
-            embedding_model='',
-            embedding_dimensions=0,
-        )
-        document.revision = next_revision
-        document.content_hash = content_hash
-        document.requires_reupload = False
-        document.processing_status = KnowledgeDocument.PROCESSING_PENDING
-        document.processing_error = ''
-        if document.approval_status in (
-            KnowledgeDocument.APPROVAL_DRAFT,
-            KnowledgeDocument.APPROVAL_PENDING_REVIEW,
-        ):
-            document.active_revision = next_revision
-        document.save(
-            update_fields=[
-                'revision',
-                'content_hash',
-                'requires_reupload',
-                'processing_status',
-                'processing_error',
-                'active_revision',
-                'updated_at',
-            ]
-        )
+    revision_id = uuid.uuid4()
+    reservations = billing_services.reserve_document_reservations(
+        document.organization,
+        document.id,
+        is_new_document=False,
+        storage_bytes=len(encoded),
+        storage_reference_type='document_revision',
+        storage_reference_id=revision_id,
+    )
+    try:
+        with transaction.atomic():
+            revision = DocumentRevision.objects.create(
+                id=revision_id,
+                document=document,
+                revision=next_revision,
+                file='',
+                file_size_bytes=len(encoded),
+                content_hash=content_hash,
+                extracted_text=content,
+                word_count=len(content.split()),
+                status=DocumentRevision.STATUS_PENDING,
+                # The ingestion pipeline records the real model and dimensions.
+                embedding_model='',
+                embedding_dimensions=0,
+            )
+            document.revision = next_revision
+            document.content_hash = content_hash
+            document.requires_reupload = False
+            document.processing_status = KnowledgeDocument.PROCESSING_PENDING
+            document.processing_error = ''
+            if document.approval_status in (
+                KnowledgeDocument.APPROVAL_DRAFT,
+                KnowledgeDocument.APPROVAL_PENDING_REVIEW,
+            ):
+                document.active_revision = next_revision
+            document.save(
+                update_fields=[
+                    'revision',
+                    'content_hash',
+                    'requires_reupload',
+                    'processing_status',
+                    'processing_error',
+                    'active_revision',
+                    'updated_at',
+                ]
+            )
+            billing_services.settle_quotas(reservations)
+    except Exception:
+        billing_services.release_quotas(reservations)
+        raise
 
     # Manual articles are small. Chunk and embed them synchronously so an
     # approved draft is immediately retrievable; a failure is persisted and a
@@ -157,11 +175,20 @@ def reject_document(document):
 
 
 def archive_document(document):
+    was_archived = (
+        document.approval_status == KnowledgeDocument.APPROVAL_ARCHIVED
+    )
     document.approval_status = KnowledgeDocument.APPROVAL_ARCHIVED
     document.active_revision = None
     document.save(
         update_fields=['approval_status', 'active_revision', 'updated_at']
     )
+    if not was_archived:
+        from billing_app.models import UsageRecord
+
+        billing_services.record_usage_delta(
+            document.organization, UsageRecord.METRIC_DOCUMENTS, -1
+        )
     return document
 
 

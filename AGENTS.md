@@ -127,6 +127,7 @@ python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --app
 # Stage 4 ingestion workers and repair commands:
 python manage.py run_worker --queues=ingestion   # run a separate cleanup worker too
 python manage.py recover_jobs                    # requeue expired leases
+python manage.py recover_quotas                  # release expired quota reservations
 python manage.py reindex_knowledge --dry-run     # rebuild embeddings from originals
 python manage.py recover_drafts                  # settle crashed draft generations
 ```
@@ -243,6 +244,6 @@ PrivAI/
 - CI provisions PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`) and sets `DATABASE_URL` for Django verification; SQLite remains the local default. Published synthetic benchmark numbers are not production neural-model/service measurements.
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification. No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- Legacy checks, migration drift, 90 unit tests (3 skipped), 5 integration tests, and B2B checks, migration drift, and 189 app tests pass on Python 3.11 with a fresh `requirements-test.txt` install and SQLite. PostgreSQL/pgvector concurrency, OpenAI/Docling, Stripe, email delivery, and S3 remain unverified locally.
+- Legacy checks, migration drift, 90 unit tests (3 skipped), 5 integration tests, and B2B checks, migration drift, and 224 app tests (2 PostgreSQL-only concurrency tests skipped on SQLite) pass locally with SQLite. The quota concurrency tests also pass against a disposable PostgreSQL 16 + pgvector container. OpenAI/Docling, Stripe, email delivery, and S3 remain unverified locally.
 - The React app under `frontend/` is implemented and tested; upload and case/draft UI live in `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`). Frontend lint, type-check, and build pass with Node 20.
 - The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); they are not immutable released migrations, so reset disposable B2B databases when changing them.

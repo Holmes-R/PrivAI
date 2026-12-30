@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 
 from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import serializers
+
+from billing_app import services as billing_services
 
 from . import services
 from .models import (
@@ -475,6 +478,7 @@ class KnowledgeDocumentSerializer(
         content = validated_data.pop('content', None)
         request = self.context['request']
         document = KnowledgeDocument(
+            id=uuid.uuid4(),
             organization=self.organization,
             owner=request.user,
             **validated_data,
@@ -489,9 +493,23 @@ class KnowledgeDocumentSerializer(
             document.requires_reupload = (
                 document.file_type != KnowledgeDocument.FILE_TYPE_ARTICLE
             )
-        document.save()
+        reservations = billing_services.reserve_document_reservations(
+            self.organization,
+            document.id,
+            is_new_document=True,
+            storage_bytes=0,
+        )
+        try:
+            with transaction.atomic():
+                document.save()
+            if content is not None:
+                services.create_document_revision(document, content)
+            billing_services.settle_quotas(reservations)
+        except Exception:
+            billing_services.release_quotas(reservations)
+            KnowledgeDocument.objects.filter(pk=document.pk).delete()
+            raise
         if content is not None:
-            services.create_document_revision(document, content)
             document.refresh_from_db()
         return document
 

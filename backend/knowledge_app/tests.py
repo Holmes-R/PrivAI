@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from billing_app.models import PlanLimits, Subscription
 from core_app.models import Membership, Organization, User
 
 from .eligibility import (
@@ -64,6 +65,22 @@ class KnowledgeApiTestCase(APITestCase):
         )
         self.other_organization = Organization.objects.create_organization(
             'Other Tenant', self.outsider
+        )
+        now = timezone.now()
+        self.subscription = Subscription.objects.create(
+            organization=self.organization,
+            stripe_subscription_id=f'sub-{self.organization.id}',
+            stripe_price_id='price-test',
+            status=Subscription.STATUS_ACTIVE,
+            current_period_start=now,
+            current_period_end=now + timedelta(days=30),
+        )
+        PlanLimits.objects.create(
+            subscription=self.subscription,
+            max_agent_seats=100,
+            max_storage_bytes=100 * 1024 * 1024,
+            max_documents=1000,
+            monthly_generation_allowance=1000,
         )
         self.client.force_authenticate(self.owner)
 

@@ -6,6 +6,7 @@ token; application logs contain only non-sensitive outcomes.
 
 import logging
 import secrets
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -15,6 +16,9 @@ from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 from django.utils.text import slugify
+
+from billing_app import services as billing_services
+from billing_app.models import QuotaReservation, UsageRecord
 
 from .errors import ApiError, CONFLICT, INVALID_TOKEN, TOKEN_EXPIRED, VALIDATION_ERROR
 from .models import (
@@ -236,6 +240,9 @@ def remove_member(organization, member):
                     409,
                 )
         target.delete()
+    billing_services.record_usage_delta(
+        organization, UsageRecord.METRIC_ACTIVE_AGENTS, -1
+    )
 
 
 def change_member_role(organization, member, new_role):
@@ -287,14 +294,27 @@ def invite_member(organization, email, role, invited_by):
     expires = timezone.now() + timedelta(
         days=_cfg('INVITATION_TOKEN_LIFETIME_DAYS', 7)
     )
-    invitation = OrganizationInvitation.objects.create(
-        organization=organization,
-        email=email,
-        role=role,
-        token=_new_token(),
-        invited_by=invited_by,
-        expires_at=expires,
+    invitation_id = uuid.uuid4()
+    reservation = billing_services.reserve_quota(
+        organization,
+        QuotaReservation.RESOURCE_SEAT,
+        1,
+        reference_type='invitation',
+        reference_id=invitation_id,
     )
+    try:
+        invitation = OrganizationInvitation.objects.create(
+            id=invitation_id,
+            organization=organization,
+            email=email,
+            role=role,
+            token=_new_token(),
+            invited_by=invited_by,
+            expires_at=expires,
+        )
+    except Exception:
+        billing_services.release_quota(reservation.pk)
+        raise
 
     try:
         send_mail(
@@ -316,24 +336,51 @@ def invite_member(organization, email, role, invited_by):
 
 def accept_invitation(user, token):
     """Accept an invitation; the account email must match the invitation."""
-    invitation = OrganizationInvitation.objects.filter(token=token).first()
-    if invitation is None or invitation.accepted_at is not None:
-        raise ApiError(INVALID_TOKEN, 'This invitation is not valid.')
-    if invitation.expires_at <= timezone.now():
-        raise ApiError(TOKEN_EXPIRED, 'This invitation has expired.')
-    if invitation.email.lower() != user.email.lower():
-        raise ApiError(
-            'permission_denied',
-            'This invitation was issued for a different email address.',
-            403,
-        )
-
     with transaction.atomic():
-        Membership.objects.update_or_create(
-            organization=invitation.organization,
-            user=user,
-            defaults={'role': invitation.role},
+        invitation = (
+            OrganizationInvitation.objects.select_for_update()
+            .filter(token=token)
+            .first()
         )
+        if invitation is None or invitation.accepted_at is not None:
+            raise ApiError(INVALID_TOKEN, 'This invitation is not valid.')
+        if invitation.expires_at <= timezone.now():
+            raise ApiError(TOKEN_EXPIRED, 'This invitation has expired.')
+        if invitation.email.lower() != user.email.lower():
+            raise ApiError(
+                'permission_denied',
+                'This invitation was issued for a different email address.',
+                403,
+            )
+
+        existing = Membership.objects.filter(
+            organization=invitation.organization, user=user
+        ).first()
+        if existing is not None:
+            existing.role = invitation.role
+            existing.save(update_fields=['role', 'updated_at'])
+            billing_services.release_reference(
+                invitation.organization,
+                QuotaReservation.RESOURCE_SEAT,
+                'invitation',
+                invitation.id,
+            )
+        else:
+            reservation = billing_services.reserve_quota(
+                invitation.organization,
+                QuotaReservation.RESOURCE_SEAT,
+                1,
+                reference_type='invitation',
+                reference_id=invitation.id,
+            )
+            Membership.objects.create(
+                organization=invitation.organization,
+                user=user,
+                role=invitation.role,
+            )
+            billing_services.settle_quota(
+                reservation.pk, reservation.amount_reserved
+            )
         invitation.accepted_at = timezone.now()
         invitation.accepted_by = user
         invitation.save(update_fields=['accepted_at', 'accepted_by'])
