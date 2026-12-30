@@ -14,6 +14,8 @@ from knowledge_app.models import (
     CustomerAccount,
     CustomerEnvironment,
     KnowledgeDocument,
+    Product,
+    Release,
 )
 from knowledge_app.tests import KnowledgeApiTestCase
 
@@ -22,7 +24,14 @@ from .generation import (
     evaluate_claim_support,
     parse_generation_output,
 )
-from .models import CaseMessage, Draft, Macro, SavedAnswer, SupportCase
+from .models import (
+    CaseMessage,
+    Draft,
+    KnowledgeGap,
+    Macro,
+    SavedAnswer,
+    SupportCase,
+)
 from .providers import GenerationOutput
 
 SETTINGS = {
@@ -127,6 +136,40 @@ class CaseApiTests(SupportTestBase):
                 'title': 'Mismatch',
                 'customer_account': str(other.id),
                 'customer_environment': str(self.environment.id),
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'customer_environment', response.data['error']['fields']
+        )
+
+    def test_cross_tenant_environment_is_rejected(self):
+        foreign_customer = CustomerAccount.objects.create(
+            organization=self.other_organization, name='Foreign'
+        )
+        foreign_product = Product.objects.create(
+            organization=self.other_organization,
+            name='Foreign Product',
+            slug='foreign-product',
+        )
+        foreign_release = Release.objects.create(
+            product=foreign_product,
+            version='1.0',
+            release_order=10,
+        )
+        foreign_environment = CustomerEnvironment.objects.create(
+            customer_account=foreign_customer,
+            product=foreign_product,
+            release=foreign_release,
+            name='Foreign env',
+        )
+        response = self.client.post(
+            self.url('cases/'),
+            {
+                'title': 'Foreign environment',
+                'customer_account': str(self.customer.id),
+                'customer_environment': str(foreign_environment.id),
             },
             format='json',
         )
@@ -280,6 +323,40 @@ class DraftGenerationTests(SupportTestBase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(response.data['error']['code'], 'conflict')
 
+    def test_generation_release_must_belong_to_case_product(self):
+        other_product = self.make_product('Other')
+        other_release = self.make_release(
+            product=other_product, version='9.0', order=90
+        )
+        response = self.generate(
+            self.case, release=str(other_release.id)
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('release', response.data['error']['fields'])
+
+    def test_generation_release_is_org_scoped(self):
+        foreign_product = Product.objects.create(
+            organization=self.other_organization,
+            name='Foreign',
+            slug='foreign',
+        )
+        foreign_release = Release.objects.create(
+            product=foreign_product,
+            version='1.0',
+            release_order=10,
+        )
+        response = self.generate(
+            self.case, release=str(foreign_release.id)
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('release', response.data['error']['fields'])
+
+    def test_generation_accepts_release_for_case_product(self):
+        response = self.generate(
+            self.case, release=str(self.release.id)
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
     def test_versions_increment_per_case(self):
         first = self.generate(self.case)
         second = self.generate(self.case, draft_type='internal_notes')
@@ -333,6 +410,48 @@ class DraftGenerationTests(SupportTestBase):
             self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         draft = Draft.objects.get(pk=draft_id)
         self.assertEqual(draft.feedback.count(), 5)
+
+    def test_feedback_accepts_same_tenant_knowledge_gap(self):
+        gap = KnowledgeGap.objects.create(
+            organization=self.organization,
+            title='Missing reset docs',
+            description='No reset documentation.',
+            created_by=self.owner,
+        )
+        draft_id = self.generate(self.case).data['id']
+        response = self.client.post(
+            self.url(f'cases/{self.case.id}/drafts/{draft_id}/feedback/'),
+            {
+                'feedback_type': 'missing_evidence',
+                'comment': 'Missing reset steps.',
+                'knowledge_gap': str(gap.id),
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['knowledge_gap'], gap.id)
+
+    def test_feedback_rejects_cross_tenant_knowledge_gap(self):
+        foreign_gap = KnowledgeGap.objects.create(
+            organization=self.other_organization,
+            title='Foreign gap',
+            description='Hidden',
+            created_by=self.outsider,
+        )
+        draft_id = self.generate(self.case).data['id']
+        response = self.client.post(
+            self.url(f'cases/{self.case.id}/drafts/{draft_id}/feedback/'),
+            {
+                'feedback_type': 'missing_evidence',
+                'comment': 'Missing reset steps.',
+                'knowledge_gap': str(foreign_gap.id),
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'knowledge_gap', response.data['error']['fields']
+        )
 
     def test_archiving_a_source_warns_on_the_draft(self):
         draft_id = self.generate(self.case).data['id']
@@ -538,6 +657,159 @@ class ReusableAnswerTests(SupportTestBase):
             format='json',
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class KnowledgeGapApiTests(SupportTestBase):
+    def setUp(self):
+        super().setUp()
+        self.document = self.make_document(title='Widget reset guide')
+
+    def post_gap(self, **payload):
+        values = {
+            'title': 'Missing reset documentation',
+            'description': 'Agents cannot find the factory reset steps.',
+            'question_patterns': ['factory reset'],
+        }
+        values.update(payload)
+        return self.client.post(
+            self.url('knowledge-gaps/'), values, format='json'
+        )
+
+    def test_permitted_references_and_server_owned_fields(self):
+        response = self.post_gap(
+            affected_product=str(self.product.id),
+            affected_releases=[str(self.release.id)],
+            assigned_to=str(self.agent.id),
+            resolved_by_document=str(self.document.id),
+            organization=str(self.other_organization.id),
+            created_by=str(self.outsider.id),
+            status=KnowledgeGap.STATUS_RESOLVED,
+            resolved_at='2020-01-01T00:00:00Z',
+            created_at='2020-01-01T00:00:00Z',
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        gap = KnowledgeGap.objects.get(pk=response.data['id'])
+        self.assertEqual(gap.organization, self.organization)
+        self.assertEqual(gap.created_by, self.owner)
+        self.assertEqual(gap.status, KnowledgeGap.STATUS_IDENTIFIED)
+        self.assertIsNone(gap.resolved_at)
+        self.assertGreater(
+            gap.created_at, timezone.now() - timedelta(minutes=1)
+        )
+        self.assertEqual(gap.affected_product, self.product)
+        self.assertEqual(gap.affected_releases, [str(self.release.id)])
+        self.assertEqual(gap.assigned_to, self.agent)
+        self.assertEqual(gap.resolved_by_document, self.document)
+
+    def test_affected_releases_accepts_single_product_without_product_ref(self):
+        response = self.post_gap(
+            affected_releases=[str(self.release.id)]
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        gap = KnowledgeGap.objects.get(pk=response.data['id'])
+        self.assertEqual(gap.affected_releases, [str(self.release.id)])
+
+    def test_cross_tenant_product_is_rejected(self):
+        foreign_product = Product.objects.create(
+            organization=self.other_organization,
+            name='Foreign',
+            slug='foreign',
+        )
+        response = self.post_gap(
+            affected_product=str(foreign_product.id)
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'affected_product', response.data['error']['fields']
+        )
+
+    def test_cross_tenant_release_in_affected_releases_is_rejected(self):
+        foreign_product = Product.objects.create(
+            organization=self.other_organization,
+            name='Foreign',
+            slug='foreign',
+        )
+        foreign_release = Release.objects.create(
+            product=foreign_product,
+            version='1.0',
+            release_order=10,
+        )
+        response = self.post_gap(
+            affected_product=str(self.product.id),
+            affected_releases=[str(foreign_release.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'affected_releases', response.data['error']['fields']
+        )
+
+    def test_affected_release_must_belong_to_affected_product(self):
+        other_product = self.make_product('Other')
+        other_release = self.make_release(
+            product=other_product, version='9.0', order=90
+        )
+        response = self.post_gap(
+            affected_product=str(self.product.id),
+            affected_releases=[str(other_release.id)],
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'affected_releases', response.data['error']['fields']
+        )
+
+    def test_affected_releases_must_share_a_product_without_product_ref(self):
+        other_product = self.make_product('Other')
+        other_release = self.make_release(
+            product=other_product, version='9.0', order=90
+        )
+        response = self.post_gap(
+            affected_releases=[
+                str(self.release.id),
+                str(other_release.id),
+            ]
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'affected_releases', response.data['error']['fields']
+        )
+
+    def test_invalid_affected_release_uuid_is_rejected(self):
+        response = self.post_gap(affected_releases=['not-a-uuid'])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'affected_releases', response.data['error']['fields']
+        )
+
+    def test_non_member_assignee_is_rejected(self):
+        response = self.post_gap(assigned_to=str(self.outsider.id))
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('assigned_to', response.data['error']['fields'])
+
+    def test_cross_tenant_resolving_document_is_rejected(self):
+        foreign_document = self.make_document(
+            organization=self.other_organization,
+            owner=self.outsider,
+        )
+        response = self.post_gap(
+            resolved_by_document=str(foreign_document.id)
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(
+            'resolved_by_document', response.data['error']['fields']
+        )
+
+    def test_list_is_tenant_scoped(self):
+        KnowledgeGap.objects.create(
+            organization=self.other_organization,
+            title='Foreign gap',
+            description='Hidden',
+            created_by=self.outsider,
+        )
+        self.post_gap(title='Visible gap')
+        response = self.client.get(self.url('knowledge-gaps/'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        titles = [row['title'] for row in response.data['results']]
+        self.assertEqual(titles, ['Visible gap'])
 
 
 class GenerationUnitTests(SupportTestBase):

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import uuid
+
 from django.db import transaction
 from rest_framework import serializers
 
+from core_app.models import Membership, User
 from knowledge_app.models import (
     CustomerAccount,
     CustomerEnvironment,
+    KnowledgeDocument,
+    Product,
     Release,
 )
 
@@ -239,6 +244,26 @@ class DraftGenerateSerializer(serializers.Serializer):
         if release is None:
             raise serializers.ValidationError('Unknown release.')
         return release
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        release = attrs.get('release')
+        case = self.context.get('case')
+        if (
+            release is not None
+            and case is not None
+            and case.customer_environment_id
+            and release.product_id
+            != case.customer_environment.product_id
+        ):
+            raise serializers.ValidationError(
+                {
+                    'release': (
+                        'The release does not belong to the case product.'
+                    )
+                }
+            )
+        return attrs
 
     def validate_question(self, value):
         if value is None:
@@ -481,11 +506,212 @@ class ReusableReviewSerializer(serializers.Serializer):
 class ChangeImpactReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChangeImpactReview
-        fields = '__all__'
+        fields = [
+            'id',
+            'organization',
+            'document',
+            'old_revision',
+            'new_revision',
+            'status',
+            'assigned_to',
+            'reviewed_by',
+            'decision',
+            'notes',
+            'created_at',
+            'completed_at',
+        ]
+        read_only_fields = fields
 
 
-class KnowledgeGapSerializer(serializers.ModelSerializer):
+class KnowledgeGapSerializer(
+    OrganizationContextMixin, serializers.ModelSerializer
+):
+    organization = serializers.PrimaryKeyRelatedField(read_only=True)
+    created_by = serializers.PrimaryKeyRelatedField(read_only=True)
+    affected_product = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+    affected_releases = serializers.JSONField(required=False)
+    assigned_to = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+    resolved_by_document = serializers.PrimaryKeyRelatedField(
+        queryset=KnowledgeDocument.objects.none(),
+        required=False,
+        allow_null=True,
+    )
+
     class Meta:
         model = KnowledgeGap
-        fields = '__all__'
+        fields = [
+            'id',
+            'organization',
+            'title',
+            'description',
+            'question_patterns',
+            'affected_product',
+            'affected_releases',
+            'status',
+            'assigned_to',
+            'resolved_by_document',
+            'created_by',
+            'created_at',
+            'resolved_at',
+        ]
+        read_only_fields = [
+            'id',
+            'organization',
+            'status',
+            'created_by',
+            'created_at',
+            'resolved_at',
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        organization = self.context.get('organization')
+        if organization is not None:
+            self.fields['affected_product'].queryset = Product.objects.filter(
+                organization=organization
+            )
+            self.fields['assigned_to'].queryset = User.objects.filter(
+                memberships__organization=organization
+            ).distinct()
+            self.fields[
+                'resolved_by_document'
+            ].queryset = KnowledgeDocument.objects.filter(
+                organization=organization
+            )
+
+    def validate_affected_releases(self, value):
+        if value is None:
+            raise serializers.ValidationError(
+                'Provide a list of release ids.'
+            )
+        if not isinstance(value, list):
+            raise serializers.ValidationError(
+                'Enter a list of release ids.'
+            )
+        release_ids = []
+        seen = set()
+        for item in value:
+            if isinstance(item, (dict, list)):
+                raise serializers.ValidationError(
+                    'Each release id must be a valid UUID.'
+                )
+            try:
+                normalized = str(uuid.UUID(str(item)))
+            except (AttributeError, TypeError, ValueError):
+                raise serializers.ValidationError(
+                    'Each release id must be a valid UUID.'
+                )
+            if normalized not in seen:
+                seen.add(normalized)
+                release_ids.append(normalized)
+        return release_ids
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        organization = self.organization
+        instance = self.instance
+
+        affected_product = attrs.get(
+            'affected_product',
+            getattr(instance, 'affected_product', None),
+        )
+        if (
+            affected_product is not None
+            and affected_product.organization_id != organization.id
+        ):
+            raise serializers.ValidationError(
+                {
+                    'affected_product': (
+                        'This product belongs to another organization.'
+                    )
+                }
+            )
+
+        release_ids = attrs.get(
+            'affected_releases',
+            getattr(instance, 'affected_releases', None) or [],
+        )
+        if release_ids:
+            releases = {
+                str(release.id): release
+                for release in Release.objects.filter(
+                    pk__in=release_ids,
+                    product__organization=organization,
+                ).select_related('product')
+            }
+            if len(releases) != len(release_ids):
+                raise serializers.ValidationError(
+                    {
+                        'affected_releases': (
+                            'One or more releases do not belong to this '
+                            'organization.'
+                        )
+                    }
+                )
+            ordered_releases = [releases[release_id] for release_id in release_ids]
+            if affected_product is not None:
+                if any(
+                    release.product_id != affected_product.id
+                    for release in ordered_releases
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            'affected_releases': (
+                                'Affected releases must belong to the '
+                                'affected product.'
+                            )
+                        }
+                    )
+            else:
+                product_ids = {
+                    release.product_id for release in ordered_releases
+                }
+                if len(product_ids) > 1:
+                    raise serializers.ValidationError(
+                        {
+                            'affected_releases': (
+                                'Affected releases must belong to the same '
+                                'product.'
+                            )
+                        }
+                    )
+
+        assigned_to = attrs.get(
+            'assigned_to', getattr(instance, 'assigned_to', None)
+        )
+        if assigned_to is not None and not Membership.objects.filter(
+            organization=organization, user=assigned_to
+        ).exists():
+            raise serializers.ValidationError(
+                {
+                    'assigned_to': (
+                        'This user is not a member of this organization.'
+                    )
+                }
+            )
+
+        document = attrs.get(
+            'resolved_by_document',
+            getattr(instance, 'resolved_by_document', None),
+        )
+        if (
+            document is not None
+            and document.organization_id != organization.id
+        ):
+            raise serializers.ValidationError(
+                {
+                    'resolved_by_document': (
+                        'This document belongs to another organization.'
+                    )
+                }
+            )
+        return attrs
 
