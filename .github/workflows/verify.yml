@@ -43,11 +43,24 @@ jobs:
       - name: Migration drift (B2B)
         run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py makemigrations --check --dry-run
       - name: Tests (B2B)
-        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app
+        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app knowledge_app support_app billing_app jobs_app migration_app --exclude-tag=browser
 
       - name: Temporary Chroma integration
         run: python manage.py test --tag=integration
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend for Django-served SPA
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
       - name: Browser session and rendering
         run: |
           python -m playwright install --with-deps chromium --only-shell
           python manage.py test --tag=browser
+      - name: Browser SPA mount regression (B2B)
+        run: DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True python manage.py test core_app.test_browser --tag=browser

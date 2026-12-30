@@ -26,7 +26,13 @@ npm run dev          # http://localhost:3000, proxies /api and /media
 
 Set `CSRF_TRUSTED_ORIGINS=http://localhost:3000` (already in
 `.env.example.v2`) so the proxied CSRF `Origin` is accepted while developing
-at port 3000.
+at port 3000. The dev proxy targets `http://localhost:8000` by default; set
+`VITE_API_TARGET=http://localhost:8001` when the B2B app is running through
+Docker Compose instead.
+
+The router basename is `/` in Vite development and `/app` in production
+builds, matching Django's mount point. Override it only for an unusual mount
+with `VITE_APP_BASENAME`.
 
 ## Production build
 
@@ -104,11 +110,17 @@ table headers, `role="alert"` errors, and reduced-motion support.
 cd frontend
 npm run type-check
 npm run build
+# From backend/, against the built app:
+DJANGO_SETTINGS_MODULE=privai_django.settings_b2b DEBUG=True \
+  DATABASE_URL='' SQLITE_PATH=/tmp/privai-b2b.sqlite3 \
+  python manage.py test core_app.test_browser --tag=browser
 ```
 
-Both pass with the committed lockfile. Backend tests for the CSRF bootstrap,
-session login, SPA serving and Stage 4 ingestion pass with the rest of the B2B
-suite.
+The browser regression test exercises the built bundle served by Django at
+`/app/`: login redirect restoration, nested-route refresh, unknown routes,
+logout protection and hashed static asset loading. Backend tests for the CSRF
+bootstrap, session login, SPA serving and Stage 4 ingestion pass with the rest
+of the B2B suite.
 
 ## Stage 4 upload and processing UI
 
@@ -139,8 +151,8 @@ suite.
 
 ## Known gaps
 
-- No Vitest/React Testing Library or Playwright suite; the UI is verified by
-  type-check and production build only.
+- No Vitest/React Testing Library component suite; browser coverage is the
+  SPA mount regression test above.
 - No impact review, gap workflow, customer portal, billing or admin screens yet.
 - Search/filters fetch every page for small catalogs; server-side pagination
   controls will be needed for large tenants.
