@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
+from pathlib import Path
 
 from django.conf import settings
 
@@ -11,6 +13,25 @@ from . import queue
 from .models import Job
 
 logger = logging.getLogger(__name__)
+
+
+def touch_healthcheck():
+    """Record a liveness timestamp for container/process health checks.
+
+    The path is intentionally best-effort: a read-only or missing /tmp must not
+    stop a worker from processing jobs.
+    """
+    path = getattr(settings, 'JOB_HEALTHCHECK_FILE', '') or ''
+    if not path:
+        return
+    try:
+        target = Path(path)
+        temporary = target.with_name(f'.{target.name}.{os.getpid()}.tmp')
+        temporary.write_text(str(time.time()))
+        os.replace(temporary, target)
+    except OSError:
+        pass
+
 
 QUEUE_GROUPS = {
     'ingestion': Job.INGESTION_TYPES + Job.EMBEDDING_TYPES,
@@ -45,6 +66,7 @@ class JobWorker:
         self.job = None
 
     def heartbeat(self, progress=None, message=None):
+        touch_healthcheck()
         if self.job is None:
             return False
         return queue.heartbeat(
@@ -59,6 +81,7 @@ class JobWorker:
         return handle(job, self)
 
     def run_once(self):
+        touch_healthcheck()
         job = queue.claim(self.job_types)
         if job is None:
             return False
@@ -98,6 +121,7 @@ class JobWorker:
         while True:
             if stop_event is not None and stop_event.is_set():
                 return
+            touch_healthcheck()
             queue.recover_expired()
             worked = self.run_once()
             if not worked:

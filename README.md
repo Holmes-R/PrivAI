@@ -305,12 +305,18 @@ metadata. A backup restore also rolls back writes made since that backup.
 
 **Compose.** Copy `.env.example` to `.env`, set a stable `DJANGO_SECRET_KEY`
 and a random URL-safe `POSTGRES_PASSWORD`, then run
-`docker compose up --build -d`. The one-shot `release` service migrates SQL
-before web, worker and dispatcher start. Static assets are collected at image
-build time. PostgreSQL, Redis and the Chroma HTTP service run on the internal
-network; only port 8000 on the web service is published. Media, model cache,
-PostgreSQL, Redis and Chroma have data-only volumes. Configure HTTPS and
-production Django settings when exposing the web service.
+`docker compose up --build -d`. The one-shot `release` service migrates legacy
+SQL before `web`, `worker` and `dispatcher` start; `release_b2b` migrates the
+separate `privai_b2b` database before `web_b2b` (port 8001), `worker_b2b`,
+`worker_b2b_cleanup` and the supervised `dispatcher_b2b` recovery process
+start. Existing PostgreSQL volumes get `privai_b2b` non-destructively through
+`ensure_b2b_database` or the documented `psql` procedure. Static assets are
+collected at image build time. PostgreSQL, Redis and the Chroma HTTP service run
+on the internal network; only ports 8000 (legacy) and 8001 (B2B) are published.
+Media, model cache, PostgreSQL, Redis and Chroma have data-only volumes.
+Configure HTTPS and production Django settings when exposing the web service.
+See `docs/b2b-deployment.md` for supported targets, health checks, exact
+startup/upgrade commands, recovery supervision and rollback commands.
 
 **Render.** The Blueprint defines web, worker, dispatcher, managed PostgreSQL,
 private Redis-compatible Key Value, and private Chroma with a data disk.

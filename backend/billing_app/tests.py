@@ -367,6 +367,17 @@ class QuotaServiceTests(TestCase):
         stale.refresh_from_db()
         self.assertEqual(stale.status, QuotaReservation.STATUS_RELEASED)
 
+    def test_recover_b2b_command_runs_quota_recovery(self):
+        stale = quota.reserve_quota(
+            self.organization, QuotaReservation.RESOURCE_DOCUMENT, 1,
+        )
+        QuotaReservation.objects.filter(pk=stale.pk).update(
+            created_at=timezone.now() - timedelta(minutes=31)
+        )
+        call_command('recover_b2b')
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, QuotaReservation.STATUS_RELEASED)
+
 
 class QuotaWorkflowTests(KnowledgeApiTestCase):
     def setUp(self):

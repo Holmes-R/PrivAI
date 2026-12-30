@@ -17,6 +17,23 @@ x-b2b-env: &b2b-env
   <<: *app-env
   DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
   DATABASE_URL: postgresql://privai:${POSTGRES_PASSWORD:?set a URL-safe POSTGRES_PASSWORD}@sql:5432/privai_b2b
+  # Read-only legacy alias for inventory/migration commands. Normal B2B ORM
+  # traffic still uses the separate privai_b2b default database.
+  LEGACY_DATABASE_URL: postgresql://privai:${POSTGRES_PASSWORD:?set a URL-safe POSTGRES_PASSWORD}@sql:5432/privai
+
+x-worker-healthcheck: &worker-healthcheck
+  test:
+    - CMD
+    - python
+    - -c
+    - >-
+      import os, sys, time; from pathlib import Path;
+      path = Path(os.environ.get('JOB_HEALTHCHECK_FILE', '/tmp/privai-b2b-worker-heartbeat'));
+      sys.exit(0 if path.exists() and time.time() - path.stat().st_mtime < 90 else 1)
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 15s
 
 services:
   sql:
@@ -72,6 +89,12 @@ services:
     ports: ["8001:8000"]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready/', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
     restart: unless-stopped
   worker:
     <<: *app
@@ -94,6 +117,7 @@ services:
     command: [python, manage_b2b.py, run_worker, --queues=ingestion]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
   worker_b2b_cleanup:
     <<: *app
@@ -102,6 +126,16 @@ services:
     command: [python, manage_b2b.py, run_worker, --queues=cleanup]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
+    healthcheck: *worker-healthcheck
+    restart: unless-stopped
+  dispatcher_b2b:
+    <<: *app
+    working_dir: /app/backend
+    environment: *b2b-env
+    command: [python, manage_b2b.py, recover_b2b, --watch]
+    depends_on:
+      release_b2b: {condition: service_completed_successfully}
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
   release:
     <<: *app
@@ -111,7 +145,10 @@ services:
   release_b2b:
     <<: *app
     environment: *b2b-env
-    command: [python, backend/manage_b2b.py, migrate, --noinput]
+    command:
+      - sh
+      - -c
+      - python backend/manage_b2b.py ensure_b2b_database && python backend/manage_b2b.py migrate --noinput
     depends_on:
       sql: {condition: service_healthy}
   sharepoint:

@@ -63,11 +63,11 @@ python -m pip install -r requirements-test.txt
 | Collect static assets | `DEBUG=True python backend/manage.py collectstatic --noinput` | Root; also runs during Docker build |
 | Production web | `gunicorn --chdir backend privai_django.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 2 --timeout 600` | Root; production configuration |
 | Build images | `docker compose build` | Root; Compose environment configured |
-| Run complete stack | `docker compose up --build -d` | Root; SQL, broker, vectors, release, web, worker, dispatcher |
+| Run complete stack | `docker compose up --build -d` | Root; legacy services on 8000 plus B2B release/web:8001/workers/dispatcher_b2b |
 | Enable connector service | `docker compose --profile sharepoint up -d` | Root; SharePoint configuration required |
 | Readiness | `curl --fail http://localhost:8000/ready/` | Running web; checks SQL work schema and configured Chroma heartbeat |
 
-- Compose runs migrations through its one-shot `release` service. The entrypoint only executes its command.
+- Compose runs legacy migrations through one-shot `release` and B2B migrations (after `ensure_b2b_database`) through `release_b2b`; entrypoint only executes its command. B2B health checks cover web `/ready/` and worker/dispatcher heartbeat file; `dispatcher_b2b` supervises recovery scans. See `docs/b2b-deployment.md`.
 - Provision local generation weights/tokenizer before use; `local_files_only=True` prevents automatic generation-model downloads. Embedding-model initialization may download its model; web and ingestion workers need compatible configuration. See README, “Verify generation.”
 
 ### CI checks and tests
@@ -126,8 +126,8 @@ python manage.py inventory_legacy --json /tmp/legacy-inventory.json
 python manage.py migrate_legacy --json /tmp/migration-dry-run.json   # add --apply to write
 # Stage 4 ingestion workers and repair commands:
 python manage.py run_worker --queues=ingestion   # run a separate cleanup worker too
-python manage.py recover_jobs                    # requeue expired leases
-python manage.py recover_quotas                  # release expired quota reservations
+python manage.py recover_b2b --watch             # supervise jobs/drafts/quotas recovery
+python manage.py ensure_b2b_database             # create configured PG database if absent
 python manage.py reindex_knowledge --dry-run     # rebuild embeddings from originals
 python manage.py recover_drafts                  # settle crashed draft generations
 ```
@@ -142,7 +142,7 @@ python manage.py recover_drafts                  # settle crashed draft generati
 - SQL is authoritative for access, revisions, and job state; Redis transports jobs. Dispatcher scans SQL every five seconds for recoverable work.
 - Generation runs in the web process's thread pool, not Celery. SharePoint sync is a separate polling management process.
 - B2B ingestion: SQL records the immutable revision → `jobs_app` job (PostgreSQL `SKIP LOCKED`, lease, bounded retries) → bounded extraction subprocess → deterministic chunking → OpenAI/hashing embeddings → short publish transaction. Manual articles process synchronously; binaries through `run_worker`.
-- Deployment definitions: `Dockerfile`, `docker-compose.yml`, `Procfile`, `render.yaml`; Render uses private Chroma/broker, PostgreSQL, and shared S3 media.
+- Deployment definitions: `Dockerfile`, `docker-compose.yml`, `Procfile`, `render.yaml`. Compose supports legacy and B2B on separate `privai`/`privai_b2b` databases with shared media volume; Render and Procfile are legacy-only. Details, upgrade, health checks, recovery and rollback commands: `docs/b2b-deployment.md`.
 
 ```text
 PrivAI/
@@ -244,6 +244,6 @@ PrivAI/
 - CI provisions PostgreSQL 16 with pgvector (`pgvector/pgvector:pg16`) and sets `DATABASE_URL` for Django verification; SQLite remains the local default. Published synthetic benchmark numbers are not production neural-model/service measurements.
 - Actual OIDC/SharePoint tenant behavior, provider permission visibility, and ACL refresh capacity on large libraries require tenant acceptance tests; existing connector tests mock Graph.
 - `Workspace.owner` controls cascade ownership while memberships control management roles; intended account deletion/ownership-transfer semantics need clarification. No shared Django cache or formatter is configured; multi-process throttle/cache policy and preferred formatting remain unspecified.
-- Legacy checks, migration drift, 90 unit tests (3 skipped), 5 integration tests, and B2B checks, migration drift, and 224 app tests (2 PostgreSQL-only concurrency tests skipped on SQLite) pass locally with SQLite. The quota concurrency tests also pass against a disposable PostgreSQL 16 + pgvector container. OpenAI/Docling, Stripe, email delivery, and S3 remain unverified locally.
-- The React app under `frontend/` is implemented and tested; upload and case/draft UI live in `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`). Frontend lint, type-check, and build pass with Node 20.
+- Legacy checks, migration drift, 90 unit tests (3 skipped), 5 integration tests, and B2B checks, migration drift, and 228 app tests (2 PostgreSQL-only concurrency tests skipped on SQLite) pass locally with SQLite. The quota concurrency tests also pass against a disposable PostgreSQL 16 + pgvector container. OpenAI/Docling, Stripe, email delivery, and S3 remain unverified locally.
+- Disposable Compose clean-install and existing-volume upgrade checks also passed (separate DBs, pgvector, migrations, frontend, worker lease recovery, cleanup, media persistence). The React app under `frontend/` is implemented and tested; upload and case/draft UI live in `KnowledgePage.tsx` and `CasesPage.tsx` (see `docs/frontend-v2.md`). Frontend lint, type-check, and build pass with Node 20.
 - The B2B initial migrations were edited to shorten index names to 30 characters (Django `models.E034`); they are not immutable released migrations, so reset disposable B2B databases when changing them.

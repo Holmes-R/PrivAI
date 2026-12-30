@@ -400,6 +400,44 @@ class HealthTests(APITestCase):
         response = self.client.get('/health/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
+    def test_readiness_checks_database_and_pgvector(self):
+        from unittest.mock import MagicMock, patch
+
+        cursor = MagicMock()
+        database = MagicMock()
+        database.cursor.return_value.__enter__.return_value = cursor
+
+        with patch('privai_django.urls_b2b.connection', database):
+            cursor.fetchone.return_value = (1,)
+            response = self.client.get('/ready/')
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                response.json(),
+                {'ready': True, 'database': True, 'pgvector': True},
+            )
+
+            cursor.fetchone.return_value = None
+            response = self.client.get('/ready/')
+            self.assertEqual(response.status_code, 503)
+            self.assertFalse(response.json()['pgvector'])
+
+        database.cursor.side_effect = RuntimeError('database offline')
+        with patch('privai_django.urls_b2b.connection', database):
+            response = self.client.get('/ready/')
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json()['database'])
+
+
+class DeploymentCommandTests(APITestCase):
+    def test_ensure_b2b_database_is_noop_on_sqlite(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        output = StringIO()
+        call_command('ensure_b2b_database', stdout=output)
+        self.assertIn('not PostgreSQL', output.getvalue())
+
 
 class SpaServingTests(APITestCase):
     def test_missing_build_returns_503(self):

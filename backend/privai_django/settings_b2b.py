@@ -191,6 +191,7 @@ if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', not DEBUG and not RUNNING_TESTS)
+SECURE_REDIRECT_EXEMPT = [r'^ready/$', r'^health/$']
 SECURE_HSTS_SECONDS = env_int(
     'SECURE_HSTS_SECONDS', 31536000 if not DEBUG and not RUNNING_TESTS else 0
 )
@@ -285,6 +286,9 @@ JOB_MAX_ATTEMPTS = env_int('JOB_MAX_ATTEMPTS', 3)
 JOB_POLL_INTERVAL_SECONDS = env_int('JOB_POLL_INTERVAL_SECONDS', 5)
 JOB_RETRY_BACKOFF_SECONDS = env_int('JOB_RETRY_BACKOFF_SECONDS', 5)
 JOB_RETRY_BACKOFF_MAX_SECONDS = env_int('JOB_RETRY_BACKOFF_MAX_SECONDS', 300)
+JOB_HEALTHCHECK_FILE = os.getenv(
+    'JOB_HEALTHCHECK_FILE', '/tmp/privai-b2b-worker-heartbeat'
+)
 
 # --- Retrieval --------------------------------------------------------------
 RETRIEVAL_CANDIDATES = env_int('RETRIEVAL_CANDIDATES', 40)

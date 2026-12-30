@@ -1,14 +1,17 @@
 """Tests for the durable PostgreSQL-backed job queue semantics."""
 
 from datetime import timedelta
+from pathlib import Path
+import tempfile
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core_app.models import Organization, User
 
 from . import queue
 from .models import Job
+from .runner import JobWorker, touch_healthcheck
 
 
 def make_org():
@@ -127,3 +130,15 @@ class JobQueueTests(TestCase):
         )
         self.assertEqual(first.id, second.id)
         self.assertEqual(Job.objects.count(), 1)
+
+    def test_worker_refreshes_healthcheck_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'worker-heartbeat'
+            with override_settings(JOB_HEALTHCHECK_FILE=str(path)):
+                worker = JobWorker((Job.TYPE_INGEST_DOCUMENT,))
+                self.assertFalse(worker.run_once())
+                self.assertTrue(path.exists())
+                self.assertGreater(path.stat().st_mtime, 0)
+                path.unlink()
+                touch_healthcheck()
+                self.assertTrue(path.exists())
