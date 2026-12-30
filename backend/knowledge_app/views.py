@@ -370,7 +370,6 @@ class KnowledgeDocumentDetailView(
 
 
 class KnowledgeDocumentActionView(OrganizationScopedMixin, APIView):
-    action = None
 
     def post(self, request, org_id, document_id):
         document = get_object_or_404(
@@ -378,7 +377,7 @@ class KnowledgeDocumentActionView(OrganizationScopedMixin, APIView):
             pk=document_id,
             organization=self.get_organization(),
         )
-        self.action(document, request.user)
+        self.perform_action(document, request.user)
         return Response(
             KnowledgeDocumentSerializer(
                 document,
@@ -393,22 +392,22 @@ class KnowledgeDocumentActionView(OrganizationScopedMixin, APIView):
 class KnowledgeDocumentSubmitView(KnowledgeDocumentActionView):
     write_role = Membership.ROLE_SUPPORT_AGENT
 
-    def action(self, document, user):
+    def perform_action(self, document, user):
         services.submit_for_review(document)
 
 
 class KnowledgeDocumentApproveView(KnowledgeDocumentActionView):
-    def action(self, document, user):
+    def perform_action(self, document, user):
         services.approve_document(document, user)
 
 
 class KnowledgeDocumentRejectView(KnowledgeDocumentActionView):
-    def action(self, document, user):
+    def perform_action(self, document, user):
         services.reject_document(document)
 
 
 class KnowledgeDocumentArchiveView(KnowledgeDocumentActionView):
-    def action(self, document, user):
+    def perform_action(self, document, user):
         services.archive_document(document)
 
 

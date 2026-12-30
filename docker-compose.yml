@@ -11,14 +11,23 @@ x-app: &app
     - media_data:/app/backend/media
     - model_cache:/root/.cache/huggingface
 
+# The B2B product has its own AUTH_USER_MODEL, so it must not share a database
+# with the legacy app. Every B2B service overrides DATABASE_URL to privai_b2b.
+x-b2b-env: &b2b-env
+  <<: *app-env
+  DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+  DATABASE_URL: postgresql://privai:${POSTGRES_PASSWORD:?set a URL-safe POSTGRES_PASSWORD}@sql:5432/privai_b2b
+
 services:
   sql:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16-trixie
     environment:
       POSTGRES_USER: privai
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
       POSTGRES_DB: privai
-    volumes: [sql_data:/var/lib/postgresql/data]
+    volumes:
+      - sql_data:/var/lib/postgresql/data
+      - ./docker/sql-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: [CMD, pg_isready, -U, privai]
       interval: 5s
@@ -59,9 +68,7 @@ services:
     restart: unless-stopped
   web_b2b:
     <<: *app
-    environment:
-      <<: *app-env
-      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    environment: *b2b-env
     ports: ["8001:8000"]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
@@ -83,9 +90,7 @@ services:
   worker_b2b:
     <<: *app
     working_dir: /app/backend
-    environment:
-      <<: *app-env
-      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    environment: *b2b-env
     command: [python, manage_b2b.py, run_worker, --queues=ingestion]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
@@ -93,9 +98,7 @@ services:
   worker_b2b_cleanup:
     <<: *app
     working_dir: /app/backend
-    environment:
-      <<: *app-env
-      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    environment: *b2b-env
     command: [python, manage_b2b.py, run_worker, --queues=cleanup]
     depends_on:
       release_b2b: {condition: service_completed_successfully}
@@ -107,9 +110,7 @@ services:
       sql: {condition: service_healthy}
   release_b2b:
     <<: *app
-    environment:
-      <<: *app-env
-      DJANGO_SETTINGS_MODULE: privai_django.settings_b2b
+    environment: *b2b-env
     command: [python, backend/manage_b2b.py, migrate, --noinput]
     depends_on:
       sql: {condition: service_healthy}
